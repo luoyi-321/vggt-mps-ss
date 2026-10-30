@@ -15,6 +15,11 @@ Usage:
     python scripts/evaluate_vggt.py --image-dir data/real_data/bottle_cap
     python scripts/evaluate_vggt.py --image-dir data/real_data/bottle_cap --mode sparse --k 10
     python scripts/evaluate_vggt.py --compare-dense-sparse --image-dir data/real_data/bottle_cap
+
+Sparse mode uses CoSA V2 (vggt_mps.cosa_v2) by default: DINOv2 CLS top-k graph,
+all global layers, exact block-sparse attention, measured graph sparsity.
+    python scripts/evaluate_vggt.py --mode sparse --k 3 --graph random --seed 0
+    python scripts/evaluate_vggt.py --mode sparse --sparse-impl legacy   # old make_vggt_sparse
 """
 
 import argparse
@@ -57,6 +62,14 @@ class EvaluationMetrics:
     sparsity_ratio: float = 0.0
     k_nearest: int = 0
 
+    # Measured frame-graph statistics (CoSA V2); sparsity_source says whether
+    # sparsity_ratio was measured from the mask or computed from a formula.
+    graph: str = ""
+    mean_degree: float = 0.0
+    max_degree: int = 0
+    kv_fraction: float = 1.0
+    sparsity_source: str = ""
+
     # Additional info
     num_images: int = 0
     mode: str = "dense"
@@ -65,6 +78,10 @@ class EvaluationMetrics:
     time_std: float = 0.0
     memory_std: float = 0.0
     n_runs: int = 1
+
+    # Raw depth prediction [1, S, H, W, 1] from the timed forward pass
+    # (not serialized; lets callers score GT without a second forward).
+    raw_depth: Optional[np.ndarray] = field(default=None, repr=False)
 
     def to_dict(self) -> Dict[str, Any]:
         return {
@@ -80,6 +97,11 @@ class EvaluationMetrics:
             "memory_std": self.memory_std,
             "sparsity_ratio": self.sparsity_ratio,
             "k_nearest": self.k_nearest,
+            "graph": self.graph,
+            "mean_degree": self.mean_degree,
+            "max_degree": self.max_degree,
+            "kv_fraction": self.kv_fraction,
+            "sparsity_source": self.sparsity_source,
             "num_images": self.num_images,
             "mode": self.mode,
             "n_runs": self.n_runs,
@@ -106,6 +128,24 @@ def get_memory_usage() -> float:
             return 0.0
     elif device.type == "cuda":
         return torch.cuda.memory_allocated() / (1024 * 1024)
+    return 0.0
+
+
+def get_peak_memory_usage() -> float:
+    """Peak GPU memory in MB since the last reset_peak_memory_stats().
+
+    On CUDA this is the true high-water mark, which includes the attention
+    activations that are already freed when the forward returns.  MPS has no
+    peak counter, so it falls back to the current driver allocation.
+    """
+    device = get_device()
+    if device.type == "cuda":
+        return torch.cuda.max_memory_allocated() / (1024 * 1024)
+    if device.type == "mps":
+        try:
+            return torch.mps.driver_allocated_memory() / (1024 * 1024)
+        except AttributeError:
+            return get_memory_usage()
     return 0.0
 
 
@@ -333,6 +373,9 @@ def load_model(
     use_bfloat16: bool = False,
     sparse_layers: Optional[list] = None,
     all_layers: bool = False,
+    sparse_impl: Optional[str] = None,
+    graph: Optional[str] = None,
+    seed: Optional[int] = None,
 ):
     """
     Load VGGT model in dense or sparse mode.
@@ -347,6 +390,13 @@ def load_model(
         sparse_layers: Specific global_block indices to sparsify.
                        None = default middle-layer selection [10..18].
         all_layers: Apply sparse attention to all global_blocks.
+        sparse_impl: "cosa_v2" (default; env VGGT_SPARSE_IMPL) or "legacy"
+                     (old make_vggt_sparse: threshold OR top-k, pixel features).
+                     threshold / sparse_layers / all_layers only affect legacy;
+                     CoSA V2 always sparsifies every global block.
+        graph: Frame graph for CoSA V2: cosa | random | temporal | uniform
+               (env VGGT_GRAPH, default cosa).
+        seed: Seed for the random graph (env VGGT_GRAPH_SEED, default 0).
 
     Returns:
         Loaded VGGT model
@@ -374,6 +424,12 @@ def load_model(
     _env_layers = _os.environ.get("VGGT_SPARSE_LAYERS")
     if _env_layers and sparse_layers is None:
         sparse_layers = [int(x) for x in _env_layers.split(",")]
+    if sparse_impl is None:
+        sparse_impl = _os.environ.get("VGGT_SPARSE_IMPL", "cosa_v2")
+    if graph is None:
+        graph = _os.environ.get("VGGT_GRAPH", "cosa")
+    if seed is None:
+        seed = int(_os.environ.get("VGGT_GRAPH_SEED", "0"))
 
     print(f"Loading model from {model_path}...")
     model = VGGT()
@@ -395,7 +451,18 @@ def load_model(
                 head.to(torch.float32)
 
     # Convert to sparse if requested
-    if mode == "sparse":
+    if mode == "sparse" and sparse_impl == "cosa_v2":
+        from vggt_mps.cosa_baselines import make_vggt_frame_graph_sparse
+        if sparse_layers is not None or all_layers:
+            print("Note: --sparse-layers/--all-layers are ignored by CoSA V2 "
+                  "(it sparsifies all global blocks).")
+        print(f"CoSA V2: graph={graph}, k={k_nearest}"
+              + (f", seed={seed}" if graph == "random" else ""))
+        model = make_vggt_frame_graph_sparse(
+            model, graph=graph, k_nearest=k_nearest, seed=seed
+        )
+    elif mode == "sparse":
+        print("Legacy sparse attention (make_vggt_sparse, lightweight features).")
         try:
             from vggt_mps.vggt_sparse_attention import make_vggt_sparse
             model = make_vggt_sparse(
@@ -465,10 +532,25 @@ def evaluate(
     print(f"Preprocessing {n} images...")
     input_tensor = load_and_preprocess_images(image_paths).to(device)
 
+    # Warm up once per (input shape, installed sparse patch) so the timed run
+    # excludes CUDA context, cuBLAS/cuDNN autotuning and allocator growth.
+    warm_shapes = getattr(model, "_eval_warm_shapes", None)
+    if warm_shapes is None:
+        warm_shapes = set()
+        model._eval_warm_shapes = warm_shapes
+    warm_key = (tuple(input_tensor.shape), id(getattr(model, "_cosa_v2_controller", None)))
+    if device.type != "cpu" and warm_key not in warm_shapes:
+        print("Warm-up forward...")
+        with torch.no_grad():
+            model(input_tensor)
+        synchronize_device()
+        warm_shapes.add(warm_key)
+
     # Reset memory tracking
     if device.type == "mps":
         torch.mps.empty_cache()
     elif device.type == "cuda":
+        torch.cuda.empty_cache()
         torch.cuda.reset_peak_memory_stats()
 
     # Run inference with timing (only inference, not feature extraction overhead)
@@ -483,24 +565,38 @@ def evaluate(
     end_time = time.perf_counter()
 
     inference_time_ms = (end_time - start_time) * 1000
-    peak_memory_mb = get_memory_usage()
+    peak_memory_mb = get_peak_memory_usage()
 
     print(f"Inference time: {inference_time_ms:.1f} ms")
     print(f"Peak memory: {peak_memory_mb:.1f} MB")
 
     # Extract predictions
-    depth_pred = predictions['depth'].cpu().numpy()
+    depth_pred = predictions['depth'].float().cpu().numpy()
+    del predictions
 
-    # Compute sparsity ratio for sparse mode
-    # Use min(k, n-1) so k never exceeds available neighbors.
-    # Denominator is n*(n-1) (off-diagonal pairs only).
+    # Sparsity: measured from the frame mask CoSA V2 actually used; the legacy
+    # implementation only supports the n*min(k, n-1) / n(n-1) formula.
     sparsity_ratio = 0.0
     k_eff = 0
+    graph_stats = None
+    sparsity_source = ""
     if mode == "sparse":
         k_eff = min(k_nearest, n - 1)  # can't attend to more than n-1 other views
-        off_diag = n * (n - 1)
-        sparse_pairs = n * k_eff
-        sparsity_ratio = max(0.0, 1.0 - (sparse_pairs / off_diag)) if off_diag > 0 else 0.0
+        from vggt_mps.cosa_baselines import last_graph_statistics
+        graph_stats = last_graph_statistics(model)
+        if graph_stats is not None:
+            sparsity_ratio = graph_stats["sparsity"]
+            sparsity_source = "measured"
+            print(f"Graph ({graph_stats['graph']}, {graph_stats['descriptor_source']}): "
+                  f"sparsity {sparsity_ratio * 100:.1f}%, "
+                  f"mean degree {graph_stats['mean_degree']:.2f}, "
+                  f"max degree {graph_stats['max_degree']}, "
+                  f"KV fraction {graph_stats['kv_fraction']:.3f}")
+        else:
+            off_diag = n * (n - 1)
+            sparse_pairs = n * k_eff
+            sparsity_ratio = max(0.0, 1.0 - (sparse_pairs / off_diag)) if off_diag > 0 else 0.0
+            sparsity_source = "formula"
 
     # Initialize metrics
     metrics = EvaluationMetrics(
@@ -510,7 +606,14 @@ def evaluate(
         mode=mode,
         k_nearest=k_eff if mode == "sparse" else 0,
         sparsity_ratio=sparsity_ratio,
+        sparsity_source=sparsity_source,
+        raw_depth=depth_pred,
     )
+    if graph_stats is not None:
+        metrics.graph = graph_stats["graph"]
+        metrics.mean_degree = graph_stats["mean_degree"]
+        metrics.max_degree = graph_stats["max_degree"]
+        metrics.kv_fraction = graph_stats["kv_fraction"]
 
     # Compute depth metrics only if ground truth is provided
     has_gt = gt_dir is not None and Path(gt_dir).exists()
@@ -518,23 +621,27 @@ def evaluate(
         gt_depths = sorted(glob.glob(str(gt_dir / "*.npy")))
         if gt_depths:
             all_l1, all_abs_rel = [], []
+            from vggt_mps.co3d_utils import align_to_vggt_crop, unpad_prediction
             for i, gt_path in enumerate(gt_depths[:n]):
-                gt_depth = np.load(gt_path)
-                pred_depth = depth_pred[0, i, :, :, 0]
+                # GT is at the original image resolution; apply VGGT's
+                # resize + centre crop so pixels line up with the prediction.
+                gt_depth = align_to_vggt_crop(np.load(gt_path).astype(np.float32))
+                pred_depth = unpad_prediction(depth_pred[0, i, :, :, 0], gt_depth.shape)
 
-                # Resize if needed
-                if pred_depth.shape != gt_depth.shape:
-                    from scipy.ndimage import zoom
-                    zoom_factors = (gt_depth.shape[0] / pred_depth.shape[0],
-                                   gt_depth.shape[1] / pred_depth.shape[1])
-                    pred_depth = zoom(pred_depth, zoom_factors)
+                # VGGT depth is up to scale: median-align before scoring.
+                valid = (gt_depth > 0) & np.isfinite(gt_depth) & (pred_depth > 0)
+                if valid.sum() < 10:
+                    continue
+                pred_depth = pred_depth * (
+                    np.median(gt_depth[valid]) / (np.median(pred_depth[valid]) + 1e-8)
+                )
 
-                depth_metrics = compute_depth_metrics(pred_depth, gt_depth)
+                depth_metrics = compute_depth_metrics(pred_depth, gt_depth, valid)
                 all_l1.append(depth_metrics["l1"])
                 all_abs_rel.append(depth_metrics["abs_rel"])
 
-            metrics.depth_l1 = float(np.mean(all_l1))
-            metrics.depth_abs_rel = float(np.mean(all_abs_rel))
+            metrics.depth_l1 = float(np.mean(all_l1)) if all_l1 else -1.0
+            metrics.depth_abs_rel = float(np.mean(all_abs_rel)) if all_abs_rel else -1.0
     # When no GT is provided, depth_l1 stays at -1.0 to signal N/A
     else:
         metrics.depth_l1 = -1.0
@@ -900,6 +1007,12 @@ def run_with_statistics(
         k_nearest=k_nearest if mode == "sparse" else 0,
         num_images=all_metrics[0].num_images,
         sparsity_ratio=all_metrics[0].sparsity_ratio,
+        graph=all_metrics[0].graph,
+        mean_degree=all_metrics[0].mean_degree,
+        max_degree=all_metrics[0].max_degree,
+        kv_fraction=all_metrics[0].kv_fraction,
+        sparsity_source=all_metrics[0].sparsity_source,
+        raw_depth=all_metrics[-1].raw_depth,
         n_runs=n_runs
     )
 
@@ -970,8 +1083,25 @@ def main():
                        help="Output JSON file for results")
     parser.add_argument("--hardware-info", action="store_true",
                        help="Print hardware info")
+    parser.add_argument("--sparse-impl", choices=["cosa_v2", "legacy"], default=None,
+                       help="Sparse implementation for --mode sparse (default: cosa_v2)")
+    parser.add_argument("--graph", choices=["cosa", "random", "temporal", "uniform"],
+                       default=None,
+                       help="CoSA V2 frame graph (default: cosa = DINOv2 CLS top-k)")
+    parser.add_argument("--seed", type=int, default=None,
+                       help="Seed for --graph random (default: 0)")
 
     args = parser.parse_args()
+
+    # load_model() reads these, so every mode below (scaling, comparison,
+    # statistics) uses the same sparse configuration.
+    import os
+    if args.sparse_impl:
+        os.environ["VGGT_SPARSE_IMPL"] = args.sparse_impl
+    if args.graph:
+        os.environ["VGGT_GRAPH"] = args.graph
+    if args.seed is not None:
+        os.environ["VGGT_GRAPH_SEED"] = str(args.seed)
 
     # Parse max-images (can be single value or comma-separated list)
     if "," in args.max_images:

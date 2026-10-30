@@ -101,29 +101,26 @@ def prepare_co3d_image_dir(
 def load_co3d_gt_depths(
     sequence_dir: Path, frame_names: List[str]
 ) -> List[Optional[np.ndarray]]:
-    """Load ground-truth depth maps from CO3D for specified frame names."""
-    from PIL import Image
+    """Load CO3D ground-truth depth, aligned pixel-for-pixel with VGGT output.
 
-    depth_dir = sequence_dir / "depths"
-    if not depth_dir.is_dir():
-        return [None] * len(frame_names)
+    Depth is decoded as float16 x scale_adjustment (frame_annotations.jgz),
+    invalid pixels (depth_masks/) are set to 0, and the map is resized and
+    centre-cropped exactly like load_and_preprocess_images(mode="crop").
+    """
+    from vggt_mps.co3d_utils import align_to_vggt_crop, load_co3d_gt_frame
 
     results = []
     for fname in frame_names:
-        # Try to match by frame number
-        frame_num = "".join(c for c in Path(fname).stem if c.isdigit())
-        found = False
-        for df in sorted(depth_dir.iterdir()):
-            file_num = "".join(c for c in df.stem if c.isdigit())
-            if frame_num and file_num == frame_num:
-                try:
-                    results.append(np.array(Image.open(df)).astype(np.float32))
-                    found = True
-                    break
-                except Exception:
-                    continue
-        if not found:
+        try:
+            depth, valid = load_co3d_gt_frame(sequence_dir, fname)
+        except Exception as e:
+            print(f"  Warning: could not load GT depth for {fname}: {e}")
+            depth = None
+        if depth is None:
             results.append(None)
+            continue
+        depth = np.where(valid, depth, 0.0).astype(np.float32)
+        results.append(align_to_vggt_crop(depth))
     return results
 
 
@@ -143,7 +140,7 @@ def compute_gt_depth_metrics(
     Returns:
         Dict with avg mae, rmse, abs_rel, delta_1, and count of evaluated frames
     """
-    from PIL import Image as PILImage
+    from vggt_mps.co3d_utils import unpad_prediction
 
     all_mae, all_rmse, all_abs_rel, all_delta1 = [], [], [], []
     all_scales = []  # Track scale factors for reporting
@@ -154,15 +151,12 @@ def compute_gt_depth_metrics(
         if i >= pred_depths.shape[1]:
             break
 
-        pred = pred_depths[0, i, :, :, 0]
+        pred = pred_depths[0, i, :, :, 0].astype(np.float32)
 
-        # Resize prediction to match GT if shapes differ
+        # GT is already crop-aligned (load_co3d_gt_depths); a larger prediction
+        # only happens when VGGT padded a mixed-size batch, so strip the padding.
         if pred.shape != gt.shape:
-            pred = np.array(
-                PILImage.fromarray(pred).resize(
-                    (gt.shape[1], gt.shape[0]), PILImage.BILINEAR
-                )
-            )
+            pred = unpad_prediction(pred, gt.shape)
 
         valid = np.isfinite(pred) & np.isfinite(gt) & (gt > 0) & (pred > 0)
         if valid.sum() < 10:
@@ -216,8 +210,7 @@ def evaluate_co3d(
     Re-uses evaluate_vggt.evaluate() for timing/memory, then also
     returns raw depth for GT comparison.
     """
-    from evaluate_vggt import evaluate, get_device, load_model, clear_memory
-    import torch
+    from evaluate_vggt import evaluate, find_images, get_device, load_model, clear_memory
 
     device = get_device()
 
@@ -228,27 +221,154 @@ def evaluate_co3d(
         image_dir, mode=mode, k_nearest=k_nearest,
         threshold=threshold, max_images=max_images, model=model
     )
-
-    # Also get raw predictions for GT comparison
-    from vggt.utils.load_fn import load_and_preprocess_images
-    images = sorted(
-        list(image_dir.glob("*.jpg")) + list(image_dir.glob("*.png"))
-    )[:max_images]
-    image_paths = [str(p) for p in images]
-    input_tensor = load_and_preprocess_images(image_paths).to(device)
-
-    with torch.no_grad():
-        preds = model(input_tensor)
-
-    raw_depth = preds["depth"].cpu().numpy()
-    del input_tensor, preds
+    # Depth from the timed forward pass, with the same image list/order.
+    images = find_images(image_dir, max_images)
     clear_memory()
 
     return {
         "metrics": metrics,
-        "raw_depth": raw_depth,
+        "raw_depth": metrics.raw_depth,
         "image_names": [p.name for p in images],
     }
+
+
+# ═══════════════════════════════════════════════════════════════
+# CoSA V2 graph sweeps (one model load, graph swapped in place)
+# ═══════════════════════════════════════════════════════════════
+
+def _sparse_impl() -> str:
+    import os
+    return os.environ.get("VGGT_SPARSE_IMPL", "cosa_v2")
+
+
+def _run_graph_config(
+    model,
+    image_dir: Path,
+    max_images: int,
+    graph: Optional[str],
+    k: int,
+    n_runs: int,
+    gt_depths: Optional[List[Optional[np.ndarray]]] = None,
+) -> Dict[str, Any]:
+    """Time and score one frame-graph configuration on an already-loaded model.
+
+    graph=None runs dense attention.  For graph="random" every run draws a
+    different graph (seed = run index), so the spread covers graph variance.
+    """
+    from evaluate_vggt import evaluate, clear_memory
+    from vggt_mps.cosa_baselines import make_vggt_frame_graph_sparse
+    from vggt_mps.cosa_v2 import remove_vggt_cosa_v2
+
+    runs = []
+    for run in range(n_runs):
+        remove_vggt_cosa_v2(model)
+        if graph is not None:
+            make_vggt_frame_graph_sparse(
+                model, graph=graph, k_nearest=k, seed=run if graph == "random" else 0
+            )
+        m = evaluate(
+            image_dir, mode="dense" if graph is None else "sparse",
+            k_nearest=k, max_images=max_images, model=model,
+        )
+        gt_m = compute_gt_depth_metrics(m.raw_depth, gt_depths) if gt_depths else {}
+        runs.append((m, gt_m))
+        clear_memory()
+    remove_vggt_cosa_v2(model)
+
+    def mean_std(values):
+        values = [v for v in values if v is not None and v >= 0]
+        if not values:
+            return -1.0, 0.0
+        return float(np.mean(values)), float(np.std(values, ddof=1)) if len(values) > 1 else 0.0
+
+    times = [m.inference_time_ms for m, _ in runs]
+    memories = [m.peak_memory_mb for m, _ in runs]
+    last = runs[-1][0]
+    config = {
+        "graph": graph or "dense",
+        "mode": "dense" if graph is None else "sparse",
+        "k": k if graph is not None else 0,
+        "n_images": last.num_images,
+        "time_ms": float(np.mean(times)),
+        "time_std": float(np.std(times, ddof=1)) if len(times) > 1 else 0.0,
+        "memory_mb": float(np.mean(memories)),
+        "memory_std": float(np.std(memories, ddof=1)) if len(memories) > 1 else 0.0,
+        "sparsity": float(np.mean([m.sparsity_ratio for m, _ in runs])),
+        "sparsity_source": last.sparsity_source or "dense",
+        "mean_degree": float(np.mean([m.mean_degree for m, _ in runs])),
+        "max_degree": int(max(m.max_degree for m, _ in runs)),
+        "kv_fraction": float(np.mean([m.kv_fraction for m, _ in runs])),
+        "n_runs": n_runs,
+    }
+    if gt_depths:
+        for key in ("gt_mae", "gt_rmse", "gt_abs_rel", "gt_delta1"):
+            config[key], config[f"{key}_std"] = mean_std([g.get(key) for _, g in runs])
+        config["gt_frames"] = runs[-1][1].get("gt_frames", 0)
+
+    line = (f"  Time: {config['time_ms']:.1f} ± {config['time_std']:.1f} ms | "
+            f"Peak mem: {config['memory_mb']:.1f} MB")
+    if graph is not None:
+        line += (f" | Sparsity: {config['sparsity'] * 100:.1f}% "
+                 f"(deg {config['mean_degree']:.2f}, max {config['max_degree']})")
+    if gt_depths and config.get("gt_abs_rel", -1) >= 0:
+        line += f" | AbsRel: {config['gt_abs_rel']:.4f} δ1: {config['gt_delta1']:.1f}%"
+    print(line)
+    return config
+
+
+def _run_graph_sweep(
+    ablation: str,
+    image_dir: Path,
+    configs: List[tuple],
+    max_images: int,
+    n_runs: int,
+    output_file: Optional[Path],
+    sequence_dir: Optional[Path],
+    extra: Optional[Dict[str, Any]] = None,
+) -> Dict[str, Any]:
+    """Run [(name, graph_or_None, k), ...] on one model load and save JSON."""
+    from evaluate_vggt import find_images, get_device, load_model, clear_memory
+
+    device = get_device()
+    image_names = [p.name for p in find_images(image_dir, max_images)]
+    n = len(image_names)
+    gt_depths = load_co3d_gt_depths(sequence_dir, image_names) if sequence_dir else None
+    if gt_depths is not None and not any(g is not None for g in gt_depths):
+        print("  Warning: no CO3D GT depth found for these frames; GT metrics skipped.")
+        gt_depths = None
+
+    for _, graph, k in configs:
+        if graph is not None and k >= n - 1:
+            print(f"  Warning: k={k} with {n} views keeps every frame (dense graph). "
+                  f"Use --num-views > k + 1.")
+
+    results = {
+        "ablation": ablation,
+        "implementation": "cosa_v2",
+        "max_images": max_images,
+        "n_images": n,
+        "n_runs": n_runs,
+        "data_source": str(sequence_dir) if sequence_dir else str(image_dir),
+        "image_names": image_names,
+        "configurations": {},
+        **(extra or {}),
+    }
+
+    model = load_model(device, mode="dense")
+    for name, graph, k in configs:
+        print(f"\n--- {name} ---")
+        results["configurations"][name] = _run_graph_config(
+            model, image_dir, max_images, graph, k, n_runs, gt_depths
+        )
+    del model
+    clear_memory()
+
+    if output_file:
+        output_file.parent.mkdir(parents=True, exist_ok=True)
+        with open(output_file, "w") as f:
+            json.dump(results, f, indent=2)
+        print(f"\nResults saved to: {output_file}")
+    return results
 
 
 # ═══════════════════════════════════════════════════════════════
@@ -267,6 +387,14 @@ def run_k_nearest_ablation(
     Ablation study on k-nearest neighbors parameter.
     When sequence_dir is provided, also evaluates against CO3D GT depth.
     """
+    if _sparse_impl() == "cosa_v2":
+        configs = [("dense", None, 0)] + [(f"k={k}", "cosa", k) for k in k_values]
+        results = _run_graph_sweep(
+            "k_nearest", image_dir, configs, max_images, n_runs,
+            output_file, sequence_dir, extra={"k_values": k_values},
+        )
+        return results
+
     from evaluate_vggt import run_with_statistics, clear_memory
 
     print("=" * 70)
@@ -457,7 +585,25 @@ def run_mask_type_ablation(
     output_file: Optional[Path] = None,
     sequence_dir: Optional[Path] = None,
 ) -> Dict[str, Any]:
-    """Ablation study comparing different mask types."""
+    """Ablation study comparing different mask types.
+
+    With CoSA V2 (default) every mask type is a real run through the same
+    block-sparse attention at the same k: covisibility (DINOv2 CLS top-k),
+    random (seed = run index), sliding_window/temporal and uniform (strided).
+    """
+    if _sparse_impl() == "cosa_v2":
+        from vggt_mps.cosa_baselines import normalize_graph_type
+
+        configs = [("dense", None, 0)] + [
+            (mask_type, normalize_graph_type(mask_type), k_nearest)
+            for mask_type in mask_types
+        ]
+        return _run_graph_sweep(
+            "mask_type", image_dir, configs, max_images, n_runs,
+            output_file, sequence_dir,
+            extra={"mask_types": mask_types, "k_nearest": k_nearest},
+        )
+
     print("=" * 70)
     print("Mask Type Ablation Study (CO3D)")
     print("=" * 70)
@@ -753,7 +899,9 @@ def run_multi_sequence_ablation(
             values = {}
             for sr in all_seq_results.values():
                 cfg = sr.get("configurations", {}).get(ck, {})
-                for metric_key in ["time_ms", "memory_mb", "sparsity", "gt_mae", "gt_rmse"]:
+                for metric_key in ["time_ms", "memory_mb", "sparsity", "mean_degree",
+                                   "kv_fraction", "gt_mae", "gt_rmse", "gt_abs_rel",
+                                   "gt_delta1"]:
                     if metric_key in cfg and cfg[metric_key] is not None and cfg[metric_key] >= 0:
                         values.setdefault(metric_key, []).append(cfg[metric_key])
             averages[ck] = {k: float(np.mean(v)) for k, v in values.items()}
@@ -770,19 +918,22 @@ def run_multi_sequence_ablation(
     print(f"\n{'═' * 70}")
     print("📊 Aggregated Results Across Sequences")
     print(f"{'═' * 70}")
-    print(f"{'Config':<20} {'Time (ms)':<12} {'Memory (MB)':<12} {'GT MAE':<10} {'GT RMSE':<10}")
-    print("-" * 70)
-    for ck, avg in aggregated.get("averaged_configs", {}).items():
+    print(f"{'Config':<20} {'Time (ms)':<12} {'Memory (MB)':<12} {'Sparsity':<10} "
+          f"{'AbsRel':<10} {'δ1 (%)':<8}")
+    print("-" * 76)
+    for ck, avg in sorted(aggregated.get("averaged_configs", {}).items()):
         t = avg.get("time_ms", -1)
         m = avg.get("memory_mb", -1)
-        mae = avg.get("gt_mae", -1)
-        rmse = avg.get("gt_rmse", -1)
+        sp = avg.get("sparsity", -1)
+        rel = avg.get("gt_abs_rel", -1)
+        d1 = avg.get("gt_delta1", -1)
         t_s = f"{t:.1f}" if t >= 0 else "N/A"
         m_s = f"{m:.1f}" if m >= 0 else "N/A"
-        mae_s = f"{mae:.4f}" if mae >= 0 else "N/A"
-        rmse_s = f"{rmse:.4f}" if rmse >= 0 else "N/A"
-        print(f"{ck:<20} {t_s:<12} {m_s:<12} {mae_s:<10} {rmse_s:<10}")
-    print("-" * 70)
+        sp_s = f"{sp * 100:.1f}%" if sp >= 0 else "N/A"
+        rel_s = f"{rel:.4f}" if rel >= 0 else "N/A"
+        d1_s = f"{d1:.1f}" if d1 >= 0 else "N/A"
+        print(f"{ck:<20} {t_s:<12} {m_s:<12} {sp_s:<10} {rel_s:<10} {d1_s:<8}")
+    print("-" * 76)
 
     return aggregated
 
@@ -1033,7 +1184,8 @@ def main():
     parser.add_argument("--runs", type=int, default=3, help="Runs per configuration")
     parser.add_argument("--k-values", type=str, default="3,5,10,15,20,30")
     parser.add_argument("--tau-values", type=str, default="0.5,0.6,0.7,0.8,0.9")
-    parser.add_argument("--mask-types", type=str, default="covisibility,random,sliding_window")
+    parser.add_argument("--mask-types", type=str,
+                        default="covisibility,random,sliding_window,uniform")
     parser.add_argument("--temperatures", type=str, default="0.05,0.1,0.2,0.5")
     parser.add_argument("--output", type=Path, default=None)
 
@@ -1052,8 +1204,22 @@ def main():
         help="Comma-separated list of global_block indices to sparsify "
              "(e.g. '10,11,12,13,14,15,16,17,18'). Overrides --all-layers default.",
     )
+    parser.add_argument(
+        "--sparse-impl", choices=["cosa_v2", "legacy"], default="cosa_v2",
+        help="cosa_v2 (default): DINOv2 CLS top-k graph on all global layers with "
+             "measured sparsity. legacy: old make_vggt_sparse (threshold OR top-k). "
+             "threshold/soft_mask/covis_mode ablations always use legacy.",
+    )
 
     args = parser.parse_args()
+
+    import os
+    legacy_only = {"threshold", "soft_mask", "covis_mode"}
+    if args.ablation in legacy_only and args.sparse_impl == "cosa_v2":
+        print(f"Note: '{args.ablation}' only exists in the legacy implementation; "
+              "running with --sparse-impl legacy.")
+        args.sparse_impl = "legacy"
+    os.environ["VGGT_SPARSE_IMPL"] = args.sparse_impl
 
     # Parse lists
     k_values = [int(x.strip()) for x in args.k_values.split(",")]
@@ -1162,6 +1328,7 @@ def main():
     elif args.ablation == "mask_type":
         run_mask_type_ablation(
             image_dir, mask_types=mask_types,
+            k_nearest=k_values[0] if k_values else 10,
             max_images=max_images, n_runs=args.runs,
             output_file=args.output, sequence_dir=sequence_dir,
         )

@@ -324,17 +324,26 @@ def prepare_sequence(
             else:
                 # Convert PNG depth to numpy
                 try:
-                    from PIL import Image
-                    depth_img = Image.open(depth_path)
-                    depth_array = np.array(depth_img).astype(np.float32)
-                    # CO3D uses 16-bit PNG depth maps
-                    # Scale factor from annotation if available
+                    from vggt_mps.co3d_utils import load_co3d_depth, load_co3d_depth_mask
+                    # CO3D packs float16 depth into a 16-bit PNG; reading it as
+                    # an integer image (and /65535) gives a non-linear warp.
                     scale = 1.0
+                    mask_path = None
                     if img_basename in annot_map:
-                        depth_info = annot_map[img_basename].get("depth", {})
-                        scale = depth_info.get("scale_adjustment", 1.0)
-                    depth_array = depth_array * scale / 65535.0  # Normalize 16-bit
-                    np.save(dst_depth, depth_array)
+                        depth_info = annot_map[img_basename].get("depth", {}) or {}
+                        scale = depth_info.get("scale_adjustment", 1.0) or 1.0
+                        if depth_info.get("mask_path"):
+                            mask_path = depth_path.parents[3] / depth_info["mask_path"]
+                    if mask_path is None:
+                        mask_path = (depth_path.parent.parent / "depth_masks"
+                                     / f"{Path(img_basename).stem}.png")
+                    depth_array = load_co3d_depth(depth_path, scale)
+                    if mask_path.exists():
+                        valid = load_co3d_depth_mask(mask_path)
+                        if valid.shape == depth_array.shape:
+                            depth_array = np.where(valid, depth_array, 0.0)
+                    # Saved at original image resolution; 0 = invalid.
+                    np.save(dst_depth, depth_array.astype(np.float32))
                     depths_saved += 1
                 except Exception as e:
                     print(f"    Warning: Could not convert depth {depth_path.name}: {e}")
