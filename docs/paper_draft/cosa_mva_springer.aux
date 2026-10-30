@@ -1,0 +1,172 @@
+\relax 
+\bibstyle{sn-mathphys-num}
+\providecommand\hyper@newdestlabel[2]{}
+\providecommand\HyField@AuxAddToFields[1]{}
+\providecommand\HyField@AuxAddToCoFields[2]{}
+\citation{vggt2025,dust3r2024,mast3r2024,fast3r2025}
+\citation{vggt2025}
+\Newlabel{1}{1}
+\Newlabel{2}{2}
+\citation{wang2026meshpu}
+\@writefile{toc}{\contentsline {section}{\numberline {1}Introduction}{2}{section.1}\protected@file@percent }
+\newlabel{sec:intro}{{1}{2}{Introduction}{section.1}{}}
+\@writefile{toc}{\contentsline {subsection}{\numberline {1.1}The Scalability Problem in Multi-View Reconstruction}{2}{subsection.1.1}\protected@file@percent }
+\@writefile{toc}{\contentsline {subsection}{\numberline {1.2}Key Observation: Attention Is Naturally Sparse}{2}{subsection.1.2}\protected@file@percent }
+\@writefile{lot}{\contentsline {table}{\numberline {1}{\ignorespaces VGGT global attention scaling with frame count $S$. Theoretical memory for the attention matrix at $H=16$, $d=64$, FP16; time measured on NVIDIA A100 SXM (80~GB).}}{2}{table.1}\protected@file@percent }
+\newlabel{tab:complexity_growth}{{1}{2}{VGGT global attention scaling with frame count $S$. Theoretical memory for the attention matrix at $H=16$, $d=64$, FP16; time measured on NVIDIA A100 SXM (80~GB)}{table.1}{}}
+\@writefile{toc}{\contentsline {subsection}{\numberline {1.3}CoSA: Covisibility-Guided Sparse Attention}{3}{subsection.1.3}\protected@file@percent }
+\@writefile{toc}{\contentsline {subsection}{\numberline {1.4}Empirical Result: Near-Lossless Sparsity, with Sequence-Dependent Quality Gains}{3}{subsection.1.4}\protected@file@percent }
+\citation{aanaes2016dtu}
+\citation{mildenhall2020nerf}
+\citation{kerbl2023gaussian}
+\citation{dust3r2024}
+\citation{mast3r2024}
+\citation{fast3r2025}
+\citation{vggt2025}
+\citation{wang2026meshpu}
+\@writefile{toc}{\contentsline {subsection}{\numberline {1.5}Contributions}{4}{subsection.1.5}\protected@file@percent }
+\@writefile{toc}{\contentsline {section}{\numberline {2}Related Work}{4}{section.2}\protected@file@percent }
+\newlabel{sec:related}{{2}{4}{Related Work}{section.2}{}}
+\@writefile{toc}{\contentsline {subsection}{\numberline {2.1}Feedforward Multi-View 3D Reconstruction}{4}{subsection.2.1}\protected@file@percent }
+\citation{fastvggt2025}
+\citation{tome2023}
+\citation{litevggt2025}
+\citation{longformer2020}
+\citation{bigbird2021}
+\citation{shazeer2017outrageously}
+\citation{flash2022}
+\citation{dao2023flashattention2}
+\citation{zhang2025sparge}
+\citation{tome2023}
+\citation{rao2021dynamicvit}
+\citation{ainslie2023gqa}
+\@writefile{toc}{\contentsline {subsection}{\numberline {2.2}Efficient VGGT Variants}{5}{subsection.2.2}\protected@file@percent }
+\@writefile{toc}{\contentsline {subsection}{\numberline {2.3}Sparse and Efficient Attention}{5}{subsection.2.3}\protected@file@percent }
+\citation{zhang2023h2o}
+\citation{li2024snapkv}
+\citation{cai2024pyramidkv}
+\citation{liu2021swin}
+\citation{zhu2021deformable}
+\citation{vggt2025}
+\@writefile{toc}{\contentsline {section}{\numberline {3}Methodology}{6}{section.3}\protected@file@percent }
+\newlabel{sec:method}{{3}{6}{Methodology}{section.3}{}}
+\@writefile{toc}{\contentsline {subsection}{\numberline {3.1}VGGT Architecture and Attention Bottleneck}{6}{subsection.3.1}\protected@file@percent }
+\@writefile{toc}{\contentsline {subsection}{\numberline {3.2}Why DINOv2 as a Covisibility Proxy}{6}{subsection.3.2}\protected@file@percent }
+\@writefile{lof}{\contentsline {figure}{\numberline {1}{\ignorespaces The VGGT + CoSA inference pipeline. Input frames are encoded by a frozen DINOv2 backbone into CLS tokens and patch tokens. CoSA reuses the CLS tokens (zero extra cost) to build a $k$-NN covisibility graph (Eqs.~\ref {eq:sim}--\ref {eq:closure}) and converts it into an additive sparse bias mask $\mathbf  {B}$. The mask is injected into the global (inter-frame) attention of all 24 aggregator blocks; frame (intra-frame) attention and all model weights are left unmodified. $\mathbf  {B}$ is computed once per input sequence and reused across all 24 blocks.}}{7}{figure.1}\protected@file@percent }
+\newlabel{fig:architecture}{{1}{7}{The VGGT + CoSA inference pipeline. Input frames are encoded by a frozen DINOv2 backbone into CLS tokens and patch tokens. CoSA reuses the CLS tokens (zero extra cost) to build a $k$-NN covisibility graph (Eqs.~\ref {eq:sim}--\ref {eq:closure}) and converts it into an additive sparse bias mask $\mathbf {B}$. The mask is injected into the global (inter-frame) attention of all 24 aggregator blocks; frame (intra-frame) attention and all model weights are left unmodified. $\mathbf {B}$ is computed once per input sequence and reused across all 24 blocks}{figure.1}{}}
+\@writefile{toc}{\contentsline {subsection}{\numberline {3.3}Covisibility Graph Construction}{7}{subsection.3.3}\protected@file@percent }
+\newlabel{eq:sim}{{1}{8}{Covisibility Graph Construction}{equation.1}{}}
+\newlabel{eq:knn}{{2}{8}{Covisibility Graph Construction}{equation.2}{}}
+\newlabel{eq:closure}{{3}{8}{Covisibility Graph Construction}{equation.3}{}}
+\@writefile{toc}{\contentsline {subsection}{\numberline {3.4}Sparse Attention Mask Injection}{8}{subsection.3.4}\protected@file@percent }
+\newlabel{eq:mask}{{4}{8}{Sparse Attention Mask Injection}{equation.4}{}}
+\@writefile{toc}{\contentsline {subsection}{\numberline {3.5}Sparsity Analysis}{8}{subsection.3.5}\protected@file@percent }
+\newlabel{eq:sparsity}{{5}{9}{Sparsity Analysis}{equation.5}{}}
+\@writefile{lot}{\contentsline {table}{\numberline {2}{\ignorespaces Theoretical FLOPs reduction $(S-1)/k$ for global attention.}}{9}{table.2}\protected@file@percent }
+\newlabel{tab:flops}{{2}{9}{Theoretical FLOPs reduction $(S-1)/k$ for global attention}{table.2}{}}
+\@writefile{toc}{\contentsline {subsection}{\numberline {3.6}Training-Free Verification}{9}{subsection.3.6}\protected@file@percent }
+\@writefile{toc}{\contentsline {subsection}{\numberline {3.7}Implementation Details}{9}{subsection.3.7}\protected@file@percent }
+\@writefile{loa}{\contentsline {algorithm}{\numberline {1}{\ignorespaces CoSA Inference Pass}}{10}{algorithm.1}\protected@file@percent }
+\newlabel{alg:cosa}{{1}{10}{Implementation Details}{algorithm.1}{}}
+\@writefile{toc}{\contentsline {section}{\numberline {4}Theoretical Analysis}{10}{section.4}\protected@file@percent }
+\newlabel{sec:theory}{{4}{10}{Theoretical Analysis}{section.4}{}}
+\@writefile{toc}{\contentsline {subsection}{\numberline {4.1}Complexity Comparison}{10}{subsection.4.1}\protected@file@percent }
+\@writefile{toc}{\contentsline {subsection}{\numberline {4.2}Graph-Theoretic Properties of the Covisibility Graph}{10}{subsection.4.2}\protected@file@percent }
+\@writefile{lot}{\contentsline {table}{\numberline {3}{\ignorespaces Attention complexity per aggregator block. $S$=frames, $P$=patches/frame, $k$=CoSA neighbors, $r$=ToMe merge ratio ($r<1$), $G$=GQA group size.}}{11}{table.3}\protected@file@percent }
+\newlabel{tab:complexity_compare}{{3}{11}{Attention complexity per aggregator block. $S$=frames, $P$=patches/frame, $k$=CoSA neighbors, $r$=ToMe merge ratio ($r<1$), $G$=GQA group size}{table.3}{}}
+\@writefile{toc}{\contentsline {subsection}{\numberline {4.3}Why Cosine Similarity Is Sufficient}{11}{subsection.4.3}\protected@file@percent }
+\citation{co3d2021}
+\@writefile{toc}{\contentsline {subsection}{\numberline {4.4}Attention Weight Analysis}{12}{subsection.4.4}\protected@file@percent }
+\@writefile{toc}{\contentsline {section}{\numberline {5}Experiments}{12}{section.5}\protected@file@percent }
+\newlabel{sec:experiments}{{5}{12}{Experiments}{section.5}{}}
+\@writefile{toc}{\contentsline {subsection}{\numberline {5.1}Experimental Setup}{12}{subsection.5.1}\protected@file@percent }
+\@writefile{toc}{\contentsline {subsection}{\numberline {5.2}Qualitative Analysis}{13}{subsection.5.2}\protected@file@percent }
+\@writefile{toc}{\contentsline {subsection}{\numberline {5.3}Depth Quality: Main Results}{13}{subsection.5.3}\protected@file@percent }
+\newlabel{sec:results}{{5.3}{13}{Depth Quality: Main Results}{subsection.5.3}{}}
+\@writefile{lof}{\contentsline {figure}{\numberline {2}{\ignorespaces Real model output on CO3D \emph  {tv} sequence at $S=72$. \textbf  {Top:} Input RGB frames. \textbf  {Middle:} VGGT-predicted depth (scale-aligned, CoSA $k=3$). \textbf  {Bottom:} CO3D LiDAR ground-truth depth. Despite 95.8\% attention sparsity, CoSA produces output visually identical to dense VGGT, including fine edge detail.}}{14}{figure.2}\protected@file@percent }
+\newlabel{fig:depth}{{2}{14}{Real model output on CO3D \emph {tv} sequence at $S=72$. \textbf {Top:} Input RGB frames. \textbf {Middle:} VGGT-predicted depth (scale-aligned, CoSA $k=3$). \textbf {Bottom:} CO3D LiDAR ground-truth depth. Despite 95.8\% attention sparsity, CoSA produces output visually identical to dense VGGT, including fine edge detail}{figure.2}{}}
+\@writefile{lot}{\contentsline {table}{\numberline {4}{\ignorespaces Depth quality on CO3D \emph  {hotdog} at $S=72$ (3 sequences with valid ground truth, identified by their CO3D sequence suffix). $\downarrow $ = lower is better. Sp.\ = sparsity.}}{14}{table.4}\protected@file@percent }
+\newlabel{tab:quality}{{4}{14}{Depth quality on CO3D \emph {hotdog} at $S=72$ (3 sequences with valid ground truth, identified by their CO3D sequence suffix). $\downarrow $ = lower is better. Sp.\ = sparsity}{table.4}{}}
+\@writefile{toc}{\contentsline {subsection}{\numberline {5.4}Per-Category Depth Quality}{14}{subsection.5.4}\protected@file@percent }
+\newlabel{sec:category}{{5.4}{14}{Per-Category Depth Quality}{subsection.5.4}{}}
+\@writefile{lot}{\contentsline {table}{\numberline {5}{\ignorespaces Per-category depth quality at $S=72$, $k=3$. $n$ = number of sequences with valid ground truth. All metrics: lower is better.}}{15}{table.5}\protected@file@percent }
+\newlabel{tab:category}{{5}{15}{Per-category depth quality at $S=72$, $k=3$. $n$ = number of sequences with valid ground truth. All metrics: lower is better}{table.5}{}}
+\@writefile{toc}{\contentsline {subsection}{\numberline {5.5}Ablation: Effect of $k$}{15}{subsection.5.5}\protected@file@percent }
+\@writefile{toc}{\contentsline {subsection}{\numberline {5.6}Sparsity Scaling Analysis}{15}{subsection.5.6}\protected@file@percent }
+\@writefile{lot}{\contentsline {table}{\numberline {6}{\ignorespaces Ablation: AbsRel vs.\ $k$ at $S=72$ for the 3 valid \emph  {hotdog} sequences (A: 210\_22208\_46299, B: 210\_22212\_46301, C: 290\_30769\_58623). AbsRel is identical across all tested $k$ for each sequence; sparsity ranges over the listed $k$ values are 96.6--98.6\% ($k{=}1$) down to 51.7--71.8\% ($k{=}20$).}}{16}{table.6}\protected@file@percent }
+\newlabel{tab:kablation}{{6}{16}{Ablation: AbsRel vs.\ $k$ at $S=72$ for the 3 valid \emph {hotdog} sequences (A: 210\_22208\_46299, B: 210\_22212\_46301, C: 290\_30769\_58623). AbsRel is identical across all tested $k$ for each sequence; sparsity ranges over the listed $k$ values are 96.6--98.6\% ($k{=}1$) down to 51.7--71.8\% ($k{=}20$)}{table.6}{}}
+\@writefile{lot}{\contentsline {table}{\numberline {7}{\ignorespaces Measured sparsity $\rho $ (\%) for all $(S,k)$ tested. Formula: $1 - k/(S-1)$; measured values shown.}}{16}{table.7}\protected@file@percent }
+\newlabel{tab:sparsity}{{7}{16}{Measured sparsity $\rho $ (\%) for all $(S,k)$ tested. Formula: $1 - k/(S-1)$; measured values shown}{table.7}{}}
+\@writefile{toc}{\contentsline {subsection}{\numberline {5.7}Graph Structure Analysis}{16}{subsection.5.7}\protected@file@percent }
+\@writefile{lof}{\contentsline {figure}{\numberline {3}{\ignorespaces \textbf  {(a)} Measured sparsity vs.\ $S$ for $k \in \{3,5,10,15,20\}$. Dashed = formula $1-k/(S-1)$. \textbf  {(b)} Theoretical FLOPs reduction. At $S=72$, $k=3$ achieves $23.7\times $ reduction in global attention FLOPs.}}{17}{figure.3}\protected@file@percent }
+\newlabel{fig:sparsity}{{3}{17}{\textbf {(a)} Measured sparsity vs.\ $S$ for $k \in \{3,5,10,15,20\}$. Dashed = formula $1-k/(S-1)$. \textbf {(b)} Theoretical FLOPs reduction. At $S=72$, $k=3$ achieves $23.7\times $ reduction in global attention FLOPs}{figure.3}{}}
+\@writefile{lot}{\contentsline {table}{\numberline {8}{\ignorespaces Covisibility graph statistics at $S=72$, $k=3$ (averaged over 15 CO3D sequences across 3 categories).}}{17}{table.8}\protected@file@percent }
+\newlabel{tab:graph_stats}{{8}{17}{Covisibility graph statistics at $S=72$, $k=3$ (averaged over 15 CO3D sequences across 3 categories)}{table.8}{}}
+\@writefile{toc}{\contentsline {subsection}{\numberline {5.8}Sensitivity to Graph Construction Method (Future Work)}{17}{subsection.5.8}\protected@file@percent }
+\@writefile{toc}{\contentsline {subsection}{\numberline {5.9}Inference Time and Memory Analysis}{17}{subsection.5.9}\protected@file@percent }
+\newlabel{sec:timing}{{5.9}{17}{Inference Time and Memory Analysis}{subsection.5.9}{}}
+\@writefile{lot}{\contentsline {table}{\numberline {9}{\ignorespaces Inference time (ms) and peak memory (MB) on NVIDIA A100 SXM (80~GB). \textbf  {Bold} = faster method.}}{18}{table.9}\protected@file@percent }
+\newlabel{tab:timing}{{9}{18}{Inference time (ms) and peak memory (MB) on NVIDIA A100 SXM (80~GB). \textbf {Bold} = faster method}{table.9}{}}
+\newlabel{eq:gather}{{6}{18}{Inference Time and Memory Analysis}{equation.6}{}}
+\@writefile{toc}{\contentsline {section}{\numberline {6}Discussion}{18}{section.6}\protected@file@percent }
+\newlabel{sec:discussion}{{6}{18}{Discussion}{section.6}{}}
+\@writefile{toc}{\contentsline {subsection}{\numberline {6.1}The Covisibility Regularization Hypothesis: A Cautious Reading}{18}{subsection.6.1}\protected@file@percent }
+\newlabel{sec:regularization}{{6.1}{18}{The Covisibility Regularization Hypothesis: A Cautious Reading}{subsection.6.1}{}}
+\@writefile{lof}{\contentsline {figure}{\numberline {4}{\ignorespaces \textbf  {(a)} Time ratio (CoSA/dense) vs.\ $S$. Dashed line at 1.0 = same speed; below = faster. CoSA is faster at $S \leq 16$; gather overhead dominates at $S \geq 32$. \textbf  {(b)} Projected cost decomposition with a fused Triton kernel: total forward pass reduces to $\approx $14\% of dense cost.}}{19}{figure.4}\protected@file@percent }
+\newlabel{fig:timing}{{4}{19}{\textbf {(a)} Time ratio (CoSA/dense) vs.\ $S$. Dashed line at 1.0 = same speed; below = faster. CoSA is faster at $S \leq 16$; gather overhead dominates at $S \geq 32$. \textbf {(b)} Projected cost decomposition with a fused Triton kernel: total forward pass reduces to $\approx $14\% of dense cost}{figure.4}{}}
+\citation{dao2023flashattention2}
+\citation{ainslie2023gqa}
+\citation{ainslie2023gqa}
+\citation{fastvggt2025}
+\citation{litevggt2025}
+\@writefile{toc}{\contentsline {subsection}{\numberline {6.2}Path to Wall-Clock Speedup}{20}{subsection.6.2}\protected@file@percent }
+\newlabel{sec:speedup}{{6.2}{20}{Path to Wall-Clock Speedup}{subsection.6.2}{}}
+\@writefile{toc}{\contentsline {subsection}{\numberline {6.3}Comparison to Concurrent Works}{20}{subsection.6.3}\protected@file@percent }
+\citation{ainslie2023gqa}
+\citation{zhang2023h2o}
+\@writefile{lot}{\contentsline {table}{\numberline {10}{\ignorespaces Projected peak memory with CoSA $k=3$ + GQA ($G=4$) vs.\ dense VGGT. Dense column: measured 5.1~GB at $S=72$; higher $S$ extrapolated assuming the 313~MB attention-variable component scales quadratically. CoSA+GQA column: attention-variable portion divided by $96\times $, added to the $\approx 4.75$~GB fixed weight floor (not reducible by sparsity). Attention FLOPs speedup from CoSA sparsity (${\approx }S/k$) shown for reference.}}{21}{table.10}\protected@file@percent }
+\newlabel{tab:projection}{{10}{21}{Projected peak memory with CoSA $k=3$ + GQA ($G=4$) vs.\ dense VGGT. Dense column: measured 5.1~GB at $S=72$; higher $S$ extrapolated assuming the 313~MB attention-variable component scales quadratically. CoSA+GQA column: attention-variable portion divided by $96\times $, added to the $\approx 4.75$~GB fixed weight floor (not reducible by sparsity). Attention FLOPs speedup from CoSA sparsity (${\approx }S/k$) shown for reference}{table.10}{}}
+\@writefile{lot}{\contentsline {table}{\numberline {11}{\ignorespaces Comparison of VGGT efficiency methods. TF = train-free, Comp.\ = composable with other methods. $\dagger $: pending fused kernel. $\ddagger $: projected combined, not measured end-to-end.}}{21}{table.11}\protected@file@percent }
+\newlabel{tab:compare}{{11}{21}{Comparison of VGGT efficiency methods. TF = train-free, Comp.\ = composable with other methods. $\dagger $: pending fused kernel. $\ddagger $: projected combined, not measured end-to-end}{table.11}{}}
+\@writefile{toc}{\contentsline {subsection}{\numberline {6.4}Composability with LLM-Inspired Techniques}{21}{subsection.6.4}\protected@file@percent }
+\citation{cai2024pyramidkv}
+\citation{shazeer2017outrageously}
+\citation{fast3r2025}
+\citation{dust3r2024}
+\@writefile{toc}{\contentsline {subsection}{\numberline {6.5}Generalization and Applicability}{22}{subsection.6.5}\protected@file@percent }
+\@writefile{toc}{\contentsline {subsection}{\numberline {6.6}Limitations and Future Directions}{22}{subsection.6.6}\protected@file@percent }
+\citation{dai2017scannet}
+\citation{aanaes2016dtu}
+\citation{shazeer2017outrageously}
+\citation{wang2026meshpu}
+\@writefile{toc}{\contentsline {section}{\numberline {7}Conclusion}{23}{section.7}\protected@file@percent }
+\newlabel{sec:conclusion}{{7}{23}{Conclusion}{section.7}{}}
+\bibcite{vggt2025}{{1}{}{{}}{{}}}
+\bibcite{litevggt2025}{{2}{}{{}}{{}}}
+\bibcite{fastvggt2025}{{3}{}{{}}{{}}}
+\bibcite{dust3r2024}{{4}{}{{}}{{}}}
+\bibcite{mast3r2024}{{5}{}{{}}{{}}}
+\bibcite{fast3r2025}{{6}{}{{}}{{}}}
+\bibcite{mildenhall2020nerf}{{7}{}{{}}{{}}}
+\bibcite{kerbl2023gaussian}{{8}{}{{}}{{}}}
+\bibcite{longformer2020}{{9}{}{{}}{{}}}
+\bibcite{bigbird2021}{{10}{}{{}}{{}}}
+\bibcite{dinov2}{{11}{}{{}}{{}}}
+\bibcite{co3d2021}{{12}{}{{}}{{}}}
+\bibcite{tome2023}{{13}{}{{}}{{}}}
+\bibcite{flash2022}{{14}{}{{}}{{}}}
+\bibcite{dao2023flashattention2}{{15}{}{{}}{{}}}
+\bibcite{ainslie2023gqa}{{16}{}{{}}{{}}}
+\bibcite{shazeer2017outrageously}{{17}{}{{}}{{}}}
+\bibcite{liu2021swin}{{18}{}{{}}{{}}}
+\bibcite{zhu2021deformable}{{19}{}{{}}{{}}}
+\bibcite{dai2017scannet}{{20}{}{{}}{{}}}
+\bibcite{aanaes2016dtu}{{21}{}{{}}{{}}}
+\bibcite{wang2026meshpu}{{22}{}{{}}{{}}}
+\bibcite{zhang2023h2o}{{23}{}{{}}{{}}}
+\bibcite{li2024snapkv}{{24}{}{{}}{{}}}
+\bibcite{cai2024pyramidkv}{{25}{}{{}}{{}}}
+\bibcite{rao2021dynamicvit}{{26}{}{{}}{{}}}
+\bibcite{zhang2025sparge}{{27}{}{{}}{{}}}
+\providecommand\NAT@force@numbers{}\NAT@force@numbers
+\gdef \@abspage@last{25}

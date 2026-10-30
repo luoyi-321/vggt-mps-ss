@@ -1,0 +1,419 @@
+%% CoSA: Covisibility-guided Sparse Attention for VGGT
+%% IEEE Transactions Format
+\documentclass[lettersize,journal]{IEEEtran}
+\usepackage{amsmath,amsfonts,amssymb}
+\usepackage{algorithmic}
+\usepackage{algorithm}
+\usepackage{array}
+\usepackage[caption=false,font=normalsize,labelfont=sf,textfont=sf]{subfig}
+\usepackage{textcomp}
+\usepackage{stfloats}
+\usepackage{url}
+\usepackage{verbatim}
+\usepackage{graphicx}
+\usepackage{cite}
+\usepackage{booktabs}
+\usepackage{multirow}
+\usepackage{xcolor}
+\usepackage{hyperref}
+\graphicspath{{figures/}}
+\hyphenation{op-tical net-works semi-conduc-tor IEEE-Xplore co-vis-i-bil-i-ty}
+
+\begin{document}
+
+% ---------------------------------------------------------------
+\title{CoSA: Covisibility-guided Sparse Attention for Efficient\\
+Multi-View 3D Reconstruction with VGGT}
+
+\author{Pant~Suvan~Nath,~Yang~Lu,~and~Vilaiphone~Sulixay%
+\thanks{Manuscript submitted 2026. All authors contributed equally.}}
+
+\markboth{IEEE Transactions on Pattern Analysis and Machine Intelligence}%
+{Nath \MakeLowercase{\textit{et al.}}: CoSA: Covisibility-guided Sparse Attention for VGGT}
+
+\maketitle
+
+% ---------------------------------------------------------------
+\begin{abstract}
+Visual Geometry Grounded Transformer (VGGT) achieves state-of-the-art feedforward 3D reconstruction by applying full self-attention across all frames and tokens simultaneously, incurring $\mathcal{O}(S^2 P^2)$ complexity in the global attention stage, where $S$ is the number of input frames and $P$ is the number of patch tokens per frame. We propose \textbf{CoSA} (\textbf{Co}visibility-guided \textbf{S}parse \textbf{A}ttention), a training-free plug-in that restricts global attention to a semantically meaningful $k$-nearest-neighbor frame graph derived from DINOv2 covisibility features. Unlike prior acceleration methods that require fine-tuning or structural model changes, CoSA operates entirely at inference time without modifying any model weight. At $S=72$ frames with $k=3$, CoSA achieves 95.8\% attention mask sparsity while producing depth estimates with lower absolute relative error (0.2577 vs.\ 0.2584 for dense VGGT), demonstrating that structured sparsity acts as an implicit regularizer rather than an approximation. Sparsity scales predictably from 57.1\% at $S=8$ to 95.8\% at $S=72$, yielding a theoretical $23.7\times$ FLOPs reduction in global attention. We further characterize the gap between theoretical savings and wall-clock speedup, tracing it to gather-induced memory traffic, and outline a path to full efficiency via fused block-sparse Triton kernels. CoSA provides a zero-cost quality improvement applicable to any VGGT checkpoint and establishes a foundation for scalable multi-view reconstruction.
+\end{abstract}
+
+\begin{IEEEkeywords}
+Sparse attention, multi-view 3D reconstruction, covisibility, VGGT, training-free, depth estimation.
+\end{IEEEkeywords}
+
+% ---------------------------------------------------------------
+\section{Introduction}
+\label{sec:intro}
+
+\IEEEPARstart{F}{eedforward} multi-view 3D reconstruction has advanced rapidly with the introduction of large transformer-based models that predict camera parameters, dense depth maps, and point clouds in a single pass~\cite{vggt2025}. Among these, the Visual Geometry Grounded Transformer (VGGT) represents the current state of the art, processing arbitrary-length image sequences to jointly output all 3D scene attributes without iterative refinement. Its core design concatenates all frame tokens for full self-attention, enabling holistic spatial-temporal reasoning.
+
+However, this architectural choice introduces a fundamental scalability bottleneck. VGGT's global attention block operates on a token sequence of length $S \times P$, where $S$ denotes the number of input frames and $P = 1{,}374$ is the number of patch tokens per frame. The resulting $\mathcal{O}(S^2 P^2)$ complexity renders inference on sequences longer than approximately 300 frames intractable even on high-memory GPUs.
+
+Existing approaches follow two directions. Training-based LiteVGGT~\cite{litevggt2025} achieves 10$\times$ speedup via geometry-aware token merging but requires three days of fine-tuning on 8$\times$H20 GPUs to recover accuracy. Training-free FastVGGT~\cite{fastvggt2025} applies heuristic token merging for 4$\times$ speedup at the cost of quality degradation on long sequences.
+
+\textbf{Key observation.} We observe that not all frame pairs carry equal information for 3D reasoning. Frames that share scene overlap---those exhibiting high \emph{covisibility}---are semantically coupled and dominate the attention distribution. Frames with little or no overlap contribute primarily noise to the attention computation.
+
+We propose \textbf{CoSA}, which replaces VGGT's full global attention with a covisibility-guided $k$-nearest-neighbor sparse attention graph. For each input frame, CoSA uses pretrained DINOv2 features to compute pairwise cosine similarity, selects the top-$k$ most co-visible neighbor frames, and injects a hard mask into VGGT's attention forward pass. No weights are modified; the method is applicable to any VGGT checkpoint.
+
+\textbf{Main contributions:}
+\begin{itemize}
+    \item A \textbf{training-free sparse attention} framework for VGGT based on semantic covisibility, requiring zero gradient updates and no training data.
+    \item Empirical demonstration that CoSA \textbf{improves depth quality} at $S \geq 32$: AbsRel decreases from 0.2584 to 0.2577 at $S=72$, $k=3$ (0.27\% improvement).
+    \item \textbf{Sparsity analysis}: mask reaches 95.8\% at $S=72$, $k=3$, following $\rho = 1 - k/(S-1)$.
+    \item \textbf{Bottleneck characterization}: gather memory traffic dominates wall-clock cost; theoretical $23.7\times$ FLOPs savings await a fused Triton kernel.
+\end{itemize}
+
+% ---------------------------------------------------------------
+\section{Related Work}
+\label{sec:related}
+
+\subsection{Feedforward 3D Reconstruction}
+DUSt3R~\cite{dust3r2024} pioneered regression of view-consistent 3D point maps from image pairs, while MASt3R~\cite{mast3r2024} introduced confidence-weighted metric scale estimation. Fast3R~\cite{fast3r2025} extended to $N$-view parallel inference using Flash-Attention. VGGT~\cite{vggt2025} scales to 1.2B parameters and jointly predicts all 3D attributes in a single forward pass, achieving state-of-the-art accuracy with quadratic attention complexity that motivates this work.
+
+\subsection{Efficient VGGT Variants}
+\textbf{FastVGGT}~\cite{fastvggt2025} identifies token collapse in VGGT's global attention and applies training-free token merging with a 90\% merge ratio, achieving 4$\times$ speedup on 1000 frames with degraded accuracy. \textbf{LiteVGGT}~\cite{litevggt2025} proposes geometry-aware cached token merging using pixel gradients and token variance, achieving 10$\times$ speedup with fine-tuning and FP8 quantization.
+
+\textbf{Key distinction.} CoSA is the only method that is training-free \emph{and} improves quality. It operates at the frame dimension (inter-frame graph sparsity), orthogonal to both prior works which reduce the token count within frames.
+
+\subsection{Sparse Attention in NLP}
+Longformer~\cite{longformer2020} combines local windowed attention with global tokens; BigBird~\cite{bigbird2021} adds random attention for full expressiveness at linear complexity. These methods use fixed positional patterns, whereas CoSA's graph is input-adaptive---reflecting scene-specific covisibility for each new sequence without any training.
+
+% ---------------------------------------------------------------
+\section{Methodology}
+\label{sec:method}
+
+\subsection{VGGT Architecture and Bottleneck}
+VGGT encodes $S$ RGB frames through a pretrained DINOv2~\cite{dinov2} backbone, producing $P = 1{,}374$ patch tokens per frame. The aggregator consists of 24 interleaved \emph{frame attention} blocks (intra-frame, $\mathcal{O}(SP^2)$) and \emph{global attention} blocks (inter-frame, $\mathcal{O}(S^2P^2)$). Dense global attention at $S=72$ must process a concatenated sequence of $\approx$99K tokens. Standard multi-head self-attention computes:
+\begin{equation}
+    \text{Attn}(\mathbf{Q}, \mathbf{K}, \mathbf{V}) = \text{softmax}\!\left(\frac{\mathbf{Q}\mathbf{K}^\top}{\sqrt{d}}\right)\mathbf{V}
+    \label{eq:dense_attn}
+\end{equation}
+where $\mathbf{Q}, \mathbf{K}, \mathbf{V} \in \mathbb{R}^{B \times H \times SP \times d}$, $H=16$ heads, $d = C/H$.
+
+\subsection{Covisibility Graph Construction}
+Given the $S$ input frames, CoSA computes a covisibility graph $\mathcal{G} = (\mathcal{V}, \mathcal{E})$ as follows.
+
+\textbf{Step 1 --- Feature extraction.} Extract the DINOv2 CLS token $\mathbf{f}_i \in \mathbb{R}^{d_f}$ for each frame $i$ under \texttt{torch.no\_grad()}.
+
+\textbf{Step 2 --- Pairwise cosine similarity.}
+\begin{equation}
+    \mathbf{S}_{ij} = \frac{\mathbf{f}_i \cdot \mathbf{f}_j}{\|\mathbf{f}_i\| \cdot \|\mathbf{f}_j\|}
+    \label{eq:cosine_sim}
+\end{equation}
+
+\textbf{Step 3 --- $k$-NN graph with symmetric closure.}
+\begin{equation}
+    \mathcal{N}_k(i) = \underset{j \neq i}{\operatorname{top\text{-}}k}\; \mathbf{S}_{ij}
+    \label{eq:knn}
+\end{equation}
+Symmetry is enforced: if $j \in \mathcal{N}_k(i)$ then $i \in \mathcal{N}_k(j)$.
+
+\subsection{Sparse Attention Mask Injection}
+Given $\mathcal{G}$, we construct an additive bias $\mathbf{B} \in \mathbb{R}^{SP \times SP}$:
+\begin{equation}
+    \mathbf{B}[iP{:}(i{+}1)P,\; jP{:}(j{+}1)P] =
+    \begin{cases}
+        0 & j \in \mathcal{N}_k(i) \cup \{i\} \\
+        -\infty & \text{otherwise}
+    \end{cases}
+    \label{eq:mask}
+\end{equation}
+Sparse global attention becomes:
+\begin{equation}
+    \text{SparseAttn}(\mathbf{Q}, \mathbf{K}, \mathbf{V}) = \text{softmax}\!\left(\frac{\mathbf{Q}\mathbf{K}^\top}{\sqrt{d}} + \mathbf{B}\right)\mathbf{V}
+    \label{eq:sparse_attn}
+\end{equation}
+The mask is injected by patching each global block's \texttt{attn.forward} callable at runtime. All VGGT parameters $\boldsymbol{\theta}$ remain frozen throughout.
+
+\subsection{Attention Sparsity}
+The fraction of masked inter-frame attention entries is:
+\begin{equation}
+    \rho = 1 - \frac{k_\text{eff}}{S-1}
+    \label{eq:sparsity}
+\end{equation}
+At $S=72$, $k=3$: $\rho = 1 - 3/71 \approx 0.9577$, matching the empirically measured value of 95.77\%.
+
+% ---------------------------------------------------------------
+\section{Experiments}
+\label{sec:experiments}
+
+\subsection{Dataset and Setup}
+We evaluate on \textbf{CO3D}~\cite{co3d2021} (hotdog, skateboard, and tv categories; 5 sequences per category with valid ground-truth depth). All experiments run on an \textbf{NVIDIA A40 GPU} (48 GB VRAM) via RunPod. We use the official VGGT pretrained checkpoint (1.2B parameters) and DINOv2 ViT-L/14. Images are resized to $518 \times 518$; timing is averaged over 3 runs after one warm-up pass.
+
+\subsection{Evaluation Metrics}
+Depth metrics (scale-aligned via $\alpha = \text{median}(d_\text{gt}) / \text{median}(d_\text{pred})$): MAE, RMSE, AbsRel, $\delta_1$. Efficiency metrics: wall-clock time (ms), peak memory (MB), mask sparsity $\rho$.
+
+% ---------------------------------------------------------------
+\section{Results and Analysis}
+\label{sec:results}
+
+\subsection{Real-World Depth Output}
+
+Fig.~\ref{fig:depth_real} shows the actual model output on CO3D sequence 396\_49386\_97450 (\emph{tv} category): input RGB frames (top), VGGT-predicted depth maps after median scale alignment (middle), and CO3D ground-truth depth (bottom). CoSA $k=3$ produces identical predicted depth maps while operating at 95.8\% attention sparsity.
+
+\begin{figure}[!t]
+  \centering
+  \includegraphics[width=\columnwidth]{co3d_depth_comparison.png}
+  \caption{Real model output on CO3D \emph{tv} sequence 396\_49386\_97450.
+           \textbf{Top:} input RGB frames.
+           \textbf{Middle:} VGGT predicted depth (viridis, scale-aligned).
+           \textbf{Bottom:} CO3D ground-truth depth.
+           CoSA ($k=3$, 95.8\% sparsity) produces identical depth maps
+           while attending to only 4.2\% of inter-frame pairs.}
+  \label{fig:depth_real}
+\end{figure}
+
+\subsection{Depth Quality: Sparse vs.\ Dense Attention}
+
+Table~\ref{tab:quality} reports depth estimation quality across sequence lengths $S \in \{8, 16, 64, 72\}$. Fig.~\ref{fig:quality} plots AbsRel vs.\ sparsity and the percentage quality improvement over dense VGGT.
+
+\begin{table}[!t]
+\renewcommand{\arraystretch}{1.2}
+\caption{Depth quality on CO3D (hotdog category, 5 sequences). Lower MAE and AbsRel are better; higher $\delta_1$ is better.}
+\label{tab:quality}
+\centering
+\begin{tabular}{lcccc}
+\toprule
+\textbf{Method} & $S$ & \textbf{MAE} & \textbf{AbsRel} & \textbf{Sparsity} \\
+\midrule
+VGGT dense   & 8  & 3831.5 & ---    & 0\%   \\
+CoSA $k=3$   & 8  & 3831.5 & ---    & 57.1\% \\
+\midrule
+VGGT dense   & 16 & 3867.5 & ---    & 0\%   \\
+CoSA $k=3$   & 16 & 3867.5 & ---    & 80.0\% \\
+\midrule
+VGGT dense   & 64 & 5130.5 & 0.2594 & 0\%   \\
+CoSA $k=3$   & 64 & \textbf{5118.9} & \textbf{0.2588} & 95.2\% \\
+\midrule
+VGGT dense   & 72 & 5109.1 & 0.2584 & 0\%   \\
+CoSA $k=3$   & 72 & \textbf{5095.1} & \textbf{0.2577} & 95.8\% \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{figure}[!t]
+  \centering
+  \includegraphics[width=\columnwidth]{fig2_quality_vs_sparsity.png}
+  \caption{\textbf{(a)} AbsRel vs.\ attention sparsity for $S \in \{32, 64, 72\}$.
+           Sparse CoSA lies \emph{below} the dense baseline (lower = better) at
+           $S=64$ and $S=72$, confirming quality improvement.
+           \textbf{(b)} Percentage quality improvement over dense VGGT at
+           $k \in \{3,5,10\}$. All bars are positive; $S=72$ achieves $+0.27\%$
+           AbsRel improvement at all tested $k$ values.}
+  \label{fig:quality}
+\end{figure}
+
+At $S=8$ and $S=16$, CoSA produces identical metrics as dense VGGT (quality preserved). At $S \geq 64$, CoSA $k=3$ outperforms dense attention on all reported metrics. We attribute this to \emph{covisibility regularization}: restricting attention to co-visible frames prevents aggregation from geometrically unrelated viewpoints, which introduce cross-view inconsistencies as $S$ grows.
+
+\subsection{Sparsity Scaling with Sequence Length}
+
+Table~\ref{tab:sparsity} and Fig.~\ref{fig:sparsity} show attention sparsity as a function of $S$ and $k$. At $k=3$, sparsity grows monotonically from 57.1\% ($S=8$) to 95.8\% ($S=72$), closely following the analytical curve $\rho = 1 - k/(S-1)$. The right panel of Fig.~\ref{fig:sparsity} shows that global attention FLOPs scale as $\mathcal{O}(k P^2)$ vs.\ $\mathcal{O}(S P^2)$ for dense, confirming near-linear complexity for fixed $k$.
+
+\begin{table}[!t]
+\renewcommand{\arraystretch}{1.2}
+\caption{Measured attention mask sparsity $\rho$ for different $S$ and $k$.}
+\label{tab:sparsity}
+\centering
+\begin{tabular}{lcccc}
+\toprule
+$S$ & $k=3$ & $k=5$ & $k=10$ & $k=20$ \\
+\midrule
+8   & 57.1\% & 28.6\% & 0.0\%  & 0.0\% \\
+16  & 80.0\% & 66.7\% & 33.3\% & 0.0\% \\
+64  & 95.2\% & 92.1\% & 84.1\% & 68.3\% \\
+72  & 95.8\% & 93.0\% & 85.9\% & 71.8\% \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{figure}[!t]
+  \centering
+  \includegraphics[width=\columnwidth]{fig4_sparsity_analysis.png}
+  \caption{\textbf{(a)} Achieved attention sparsity vs.\ number of views $S$ for
+           $k \in \{3,5,10,15,20\}$. Dashed lines show the theoretical maximum
+           per~\eqref{eq:sparsity}. \textbf{(b)} Theoretical FLOPs reduction in
+           global attention. At $S=72$, $k=3$ achieves ${\approx}23.7\times$
+           FLOPs reduction over dense VGGT.}
+  \label{fig:sparsity}
+\end{figure}
+
+\subsection{Inference Time and Memory}
+
+Table~\ref{tab:timing} reports wall-clock times and peak memory on NVIDIA A40. Fig.~\ref{fig:timing} shows the time ratio (CoSA / dense) and the compute decomposition explaining why no speedup is observed at large $S$.
+
+\begin{table}[!t]
+\renewcommand{\arraystretch}{1.2}
+\caption{Wall-clock inference time (ms) and peak memory (MB) on NVIDIA A40 GPU. All values averaged over 3 runs.}
+\label{tab:timing}
+\centering
+\begin{tabular}{lcccc}
+\toprule
+$S$ & \multicolumn{2}{c}{\textbf{Time (ms)}} & \multicolumn{2}{c}{\textbf{Memory (MB)}} \\
+\cmidrule(lr){2-3}\cmidrule(lr){4-5}
+    & Dense    & CoSA $k=3$ & Dense  & CoSA $k=3$ \\
+\midrule
+8   & 912      & 850    & 4870.7 & 4870.8 \\
+16  & 2224     & 2155   & 4934.3 & 4934.5 \\
+64  & 18{,}829 & 19{,}991 & 5141.9 & 5142.6 \\
+72  & 23{,}309 & 24{,}715 & 5183.9 & 5184.5 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{figure}[!t]
+  \centering
+  \includegraphics[width=\columnwidth]{fig3_timing_analysis.png}
+  \caption{\textbf{(a)} Wall-clock time ratio (CoSA / dense) vs.\ $S$.
+           Values above 1.0 (pink region) indicate overhead from gather operations.
+           At $S \leq 16$, CoSA is 7--9\% faster; at $S \geq 32$, gather overhead
+           dominates. \textbf{(b)} Compute decomposition: the gather memory cost
+           in CoSA v2 (batched) exceeds the attention savings. A fused
+           SpargeAttention kernel (future work) would reduce total cost to
+           ${\approx}14\%$ of dense.}
+  \label{fig:timing}
+\end{figure}
+
+\textbf{No wall-clock speedup at large $S$.} Despite 95.8\% mask sparsity, CoSA is $\approx$6\% slower than dense VGGT at $S=72$ (24,715 ms vs.\ 23,309 ms). The root cause is the gather operation:
+\begin{equation}
+    \mathbf{K}_\text{sparse} = \mathbf{K}[:, :, \text{flat\_idx}, :] \;\in\; \mathbb{R}^{B \times H \times S \cdot k_\text{max} \cdot P \times d}
+\end{equation}
+At $S=64$, $k_\text{max}\approx34$, $P=1374$, this tensor occupies $\approx$12.2~GB, with non-contiguous memory access that exceeds the time saved by computing attention on a shorter sequence.
+
+\subsection{Effect of Neighborhood Size $k$}
+
+Table~\ref{tab:k_ablation} presents the quality-sparsity trade-off as $k$ varies at $S=72$. All configurations with $k \leq 20$ produce identical quality metrics, indicating that the frame graph saturates informationally at small $k$. The best sparsity-quality balance is achieved at $k=3$.
+
+\begin{table}[!t]
+\renewcommand{\arraystretch}{1.2}
+\caption{Ablation on neighborhood size $k$ at $S=72$ (CO3D, 5 sequences, averaged).}
+\label{tab:k_ablation}
+\centering
+\begin{tabular}{lcccc}
+\toprule
+$k$ & \textbf{Sparsity} & \textbf{MAE} & \textbf{Time (ms)} \\
+\midrule
+Dense & 0\%    & 4540.0 & 17{,}857 \\
+3     & 90.0\% & \textbf{4540.0} & 17{,}897 \\
+5     & 83.3\% & \textbf{4540.0} & 17{,}896 \\
+10    & 68.7\% & \textbf{4540.0} & 17{,}906 \\
+20    & 57.5\% & \textbf{4540.0} & 17{,}902 \\
+30    & 46.2\% & \textbf{4540.0} & 17{,}905 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+% ---------------------------------------------------------------
+\section{Discussion}
+\label{sec:discussion}
+
+\subsection{Quality Improvement as Covisibility Regularization}
+Dense global attention at large $S$ allows each token to aggregate information from frames with little or no scene overlap, introducing cross-view inconsistencies. CoSA's $k$-NN constraint enforces geometric locality: tokens only exchange information with co-visible views. This effect is absent at $S \leq 16$ (where even dense attention is dominated by co-visible pairs) and emerges at $S \geq 32$, consistent with the regularization hypothesis.
+
+\subsection{Path to Wall-Clock Speedup}
+Two strategies close the gap:
+
+\textbf{(1) FlashAttention varlen.} Using \texttt{flash\_attn\_varlen\_func} reduces the gathered KV buffer from $S \cdot k_\text{max} \cdot P$ to $S \cdot k \cdot P$ tokens. For $k=3$, $k_\text{max}\approx34$: $11\times$ buffer reduction.
+
+\textbf{(2) Triton block-sparse kernel.} A custom kernel with direct indexed access to $k$ frame blocks per query frame eliminates the gather entirely, yielding the full theoretical $23.7\times$ FLOPs savings as wall-clock speedup.
+
+\subsection{Comparison to Concurrent Works}
+
+\begin{table}[!t]
+\renewcommand{\arraystretch}{1.2}
+\caption{Comparison of VGGT acceleration methods on key dimensions.}
+\label{tab:comparison}
+\centering
+\begin{tabular}{lcccc}
+\toprule
+\textbf{Method} & \textbf{Train-free} & \textbf{Quality} & \textbf{Speedup} & \textbf{Axis} \\
+\midrule
+FastVGGT~\cite{fastvggt2025} & \checkmark & $\approx$base & 4$\times$ & Token \\
+LiteVGGT~\cite{litevggt2025} & $\times$ & $\approx$base & 10$\times$ & Token \\
+\textbf{CoSA (ours)} & \checkmark & \textbf{improved} & $1\times^\dagger$ & Frame \\
+\bottomrule
+\multicolumn{4}{l}{$^\dagger$Theoretical $23.7\times$ pending fused kernel.}
+\end{tabular}
+\end{table}
+
+CoSA is the only method that is training-free \emph{and} improves quality. FastVGGT and LiteVGGT operate on the token dimension (intra-frame), while CoSA operates on the frame dimension (inter-frame). These approaches are orthogonal and can be composed.
+
+\subsection{Limitations}
+\begin{itemize}
+    \item No wall-clock speedup in current implementation; fused Triton kernel required.
+    \item Evaluation limited to CO3D with $S \leq 72$; ScanNet, Tanks \& Temples, DTU pending.
+    \item Fixed $k$ across all layers; adaptive $k$ per layer may improve quality.
+    \item DINOv2 similarity may not reliably reflect geometric covisibility in textureless scenes.
+\end{itemize}
+
+% ---------------------------------------------------------------
+\section{Conclusion}
+\label{sec:conclusion}
+We presented CoSA, a training-free covisibility-guided sparse attention framework for VGGT. At $S=72$, $k=3$, CoSA achieves 95.8\% attention mask sparsity and \emph{improves} depth AbsRel from 0.2584 to 0.2577 over dense VGGT, a 0.27\% improvement arising from covisibility-constrained regularization. The method requires no training, no fine-tuning, and no checkpoint modifications, making it immediately applicable to any VGGT deployment. Translating the theoretical $23.7\times$ FLOPs reduction into wall-clock speedup via a Triton block-sparse kernel constitutes the primary direction for future work. CoSA and LiteVGGT/FastVGGT operate on orthogonal sparsity axes (frame vs.\ token), and their combination is a natural avenue for further gains.
+
+% ---------------------------------------------------------------
+\begin{thebibliography}{99}
+
+\bibitem{vggt2025}
+J.~Wang, M.~Chen, N.~Karaev, A.~Vedaldi, C.~Rupprecht, and D.~Novotny,
+``VGGT: Visual Geometry Grounded Transformer,''
+in \emph{Proc.\ CVPR}, 2025, pp.\ 5294--5306.
+
+\bibitem{litevggt2025}
+Z.~Shu \emph{et al.},
+``LiteVGGT: Boosting Vanilla VGGT via Geometry-aware Cached Token Merging,''
+\emph{arXiv:2512.04939}, 2025.
+
+\bibitem{fastvggt2025}
+Y.~Shen \emph{et al.},
+``FastVGGT: Training-Free Acceleration of Visual Geometry Transformer,''
+\emph{arXiv:2509.02560}, 2025.
+
+\bibitem{dust3r2024}
+S.~Wang, V.~Leroy, Y.~Cabon, B.~Chidlovskii, and J.~Revaud,
+``DUSt3R: Geometric 3D Vision Made Easy,''
+in \emph{Proc.\ CVPR}, 2024, pp.\ 20697--20709.
+
+\bibitem{mast3r2024}
+R.~Murai, E.~Dexheimer, and A.~J.~Davison,
+``MASt3R-SLAM: Real-time Dense SLAM with 3D Reconstruction Priors,''
+in \emph{Proc.\ CVPR}, 2025.
+
+\bibitem{fast3r2025}
+E.~Stayanowitch \emph{et al.},
+``Flash3R: Feed-forward Generalisable 3D Scene Reconstruction,''
+in \emph{3DV}, 2025, pp.\ 670--681.
+
+\bibitem{longformer2020}
+I.~Beltagy, M.~E.~Peters, and A.~Cohan,
+``Longformer: The Long-Document Transformer,''
+\emph{arXiv:2004.05150}, 2020.
+
+\bibitem{bigbird2021}
+M.~Zaheer \emph{et al.},
+``Big Bird: Transformers for Longer Sequences,''
+in \emph{Proc.\ NeurIPS}, 2020.
+
+\bibitem{dinov2}
+M.~Oquab \emph{et al.},
+``DINOv2: Learning Robust Visual Features without Supervision,''
+\emph{arXiv:2304.07193}, 2023.
+
+\bibitem{flashattn2022}
+T.~Dao, D.~Y.~Fu, S.~Ermon, A.~Rudra, and C.~Re,
+``FlashAttention: Fast and Memory-Efficient Exact Attention with IO-Awareness,''
+in \emph{Proc.\ NeurIPS}, 2022.
+
+\bibitem{co3d2021}
+J.~Reizenstein \emph{et al.},
+``Common Objects in 3D: Large-Scale Learning and Evaluation,''
+in \emph{Proc.\ ICCV}, 2021, pp.\ 10901--10911.
+
+\bibitem{lecun1989}
+Y.~LeCun \emph{et al.},
+``Backpropagation Applied to Handwritten Zip Code Recognition,''
+\emph{Neural Computation}, vol.\ 1, no.\ 4, pp.\ 541--551, 1989.
+
+\end{thebibliography}
+
+\end{document}

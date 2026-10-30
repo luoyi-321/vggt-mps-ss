@@ -1,0 +1,72 @@
+July 17, 2026
+
+To the Editor-in-Chief
+IET Image Processing
+The Institution of Engineering and Technology (IET)
+
+Subject: Submission of original research manuscript
+
+Dear Editor,
+
+We are pleased to submit our manuscript, "CoSA: Covisibility-Guided
+Sparse Attention for Scalable Multi-View 3D Reconstruction," for
+consideration for publication in IET Image Processing.
+
+The manuscript addresses the scalability bottleneck of the Visual
+Geometry Grounded Transformer (VGGT), a state-of-the-art feedforward
+model for multi-view 3D reconstruction. VGGT's global attention stage
+scales quadratically with the number of input frames, making it
+impractical for the long, real-world video captures common in
+practical 3D vision applications. We propose CoSA (Covisibility-Guided
+Sparse Attention), a training-free, plug-in mechanism that restricts
+each frame's global attention to a k-nearest-neighbor covisibility
+graph derived from DINOv2 CLS token similarity, a signal already
+computed inside VGGT's own encoder at zero additional cost. CoSA
+requires no fine-tuning, no architectural changes, and no gradient
+computation, and applies directly to any existing VGGT checkpoint.
+
+Across 8 CO3D sequences spanning 3 object categories, CoSA achieves up
+to 95.8% attention sparsity at S=72 frames while leaving depth quality
+essentially unchanged on average relative to dense VGGT, and we report
+a transparent, sequence-level breakdown of where it helps, hurts, or
+makes no difference rather than claiming a uniform improvement. We
+also identify gather-induced memory traffic as the current bottleneck
+preventing the theoretical 23.7x FLOPs reduction from translating into
+wall-clock speedup, and we outline a concrete, falsifiable path to
+closing this gap via fused Triton block-sparse kernels and
+FlashAttention variable-length interfaces. We believe this combination
+of a simple, zero-cost, training-free mechanism with a rigorous and
+honest empirical evaluation, including negative and null results,
+will be of interest to the IET Image Processing readership working on
+efficient multi-view 3D reconstruction, attention-based vision
+architectures, and scalable deep learning for image and video analysis.
+
+This manuscript is original, has not been published previously, and is
+not under consideration for publication elsewhere. All authors have
+approved the manuscript and agree with its submission to IET Image
+Processing. The authors declare no conflicts of interest.
+
+The authors are:
+  Pant Suvan Nath (1), Yang Lu (1), and Vilaiphone Sulixay (2)
+  (1) School of Automation Engineering,
+      University of Electronic Science and Technology of China (UESTC),
+      Chengdu, China.
+  (2) Laligence Research.
+
+Corresponding author:
+  Yang Lu
+  yanglu@uestc.edu.cn
+
+Thank you for considering our manuscript. We look forward to your
+response and are happy to provide any additional information the
+editorial board may require.
+
+Sincerely,
+
+Pant Suvan Nath, Yang Lu
+School of Automation Engineering
+University of Electronic Science and Technology of China (UESTC)
+Chengdu, China
+
+Vilaiphone Sulixay
+Laligence Research

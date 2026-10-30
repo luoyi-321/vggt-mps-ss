@@ -1,0 +1,38 @@
+Corresponding Author Profile
+IET Image Processing Submission
+================================
+
+1. INSTITUTIONAL EMAIL
+   yanglu@uestc.edu.cn
+
+2. INSTITUTION PROFILE PAGE
+   https://www.auto.uestc.edu.cn/en/info/1032/1286.htm
+
+3. GOOGLE SCHOLAR PAGE
+   Not available.
+
+4. UP TO 10 MOST RECENT PUBLISHED PAPERS
+   (Full list available at IEEE Xplore:
+    https://ieeexplore.ieee.org/author/37085573708)
+
+   [1] Lu Yang, Hong Cheng, Jianan Su, Xuelong Li,
+       "Pixel-to-Model Distance for Robust Background Reconstruction,"
+       IEEE Transactions on Circuits and Systems for Video Technology, 2016.
+       https://ieeexplore.ieee.org/author/37085573708
+
+   [2] Hong Cheng, Zicheng Liu, Lu Yang, Xuewen Chen,
+       "Sparse Representation and Learning for Visual Recognition,"
+       Signal Processing, Vol. 93, No. 6, pp. 1408-1425, Jun. 2013.
+       https://www.sciencedirect.com/science/article/abs/pii/S0165168412003313
+
+   [3] L. Yang, M. Panahpour Tehrani, T. Fujii, M. Tanimoto,
+       "High-quality Virtual View Synthesis in 3DTV and FTV,"
+       3D Research, Vol. 2, No. 4, Dec. 2011.
+       https://link.springer.com/article/10.1007/3DRes.04(2011)5
+
+   [4]-[10] Additional publications available at:
+            https://ieeexplore.ieee.org/author/37085573708
+
+================================
+Note: Google Scholar page is not available. Full IEEE publication list
+is accessible via the IEEE Xplore author page linked above.
