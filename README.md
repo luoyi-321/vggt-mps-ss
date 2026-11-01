@@ -300,31 +300,59 @@ result = vggt_reconstruct_3d_scene(
 
 ## ⚡ Sparse Attention - NEW!
 
-**City-scale 3D reconstruction is now possible!** We've implemented Gabriele Berton's research idea for O(n) memory scaling.
+### CoSA V2 (paper-aligned)
 
-### 🎯 Key Benefits
-- **100x memory savings** for 1000 images
-- **No retraining required** - patches existing VGGT at runtime
-- **Identical outputs** to regular VGGT (0.000000 difference)
-- **MegaLoc covisibility** detection for smart attention masking
+CoSA V2 reuses the CLS tokens already produced by VGGT's frozen DINOv2
+encoder, constructs one symmetric top-k covisibility graph per sequence, and
+applies it only to the global (inter-frame) attention blocks. It does not load a
+second feature model, change checkpoint weights, or alter VGGT's public forward
+API.
+
+```python
+from vggt_mps import make_vggt_cosa_v2
+
+model = make_vggt_cosa_v2(model, k_nearest=3)
+predictions = model(images)
+```
+
+The V2 PyTorch path computes attention against the actual retained neighbours
+and avoids a worst-case `k_max` gather buffer. It provides the paper's exact
+block-sparse semantics, but wall-clock speedup still depends on sequence size,
+device, and kernel-launch overhead; benchmark it on the target hardware rather
+than inferring speed from theoretical FLOP counts.
+
+### Legacy sparse-attention prototype
+
+The original `make_vggt_sparse` helper remains available for compatibility.
+New integrations should use CoSA V2 above: the legacy helper may load a second
+feature extractor and does not patch the real VGGT global-attention modules on
+every upstream VGGT revision.
+
+### 🎯 CoSA V2 properties
+
+- **Training-free**: model weights remain unchanged
+- **Input-adaptive**: the frame graph is recomputed for each sequence
+- **Encoder reuse**: DINOv2 CLS descriptors come from VGGT's existing pass
+- **Exact masking**: global attention sees only self and retained neighbour frames
 
 ### 🚀 Usage
+
 ```python
 from src.vggt_sparse_attention import make_vggt_sparse
 
 # Convert any VGGT to sparse in 1 line
 sparse_vggt = make_vggt_sparse(regular_vggt, device="mps")
 
-# Same usage, O(n) memory instead of O(n²)
-output = sparse_vggt(images)  # Handles 1000+ images!
+# Same VGGT forward API
+output = sparse_vggt(images)
 ```
 
-### 📊 Memory Scaling
-| Images | Regular | Sparse | Savings |
-|--------|---------|--------|---------|
-| 100    | O(10K)  | O(1K)  | **10x** |
-| 500    | O(250K) | O(5K)  | **50x** |
-| 1000   | O(1M)   | O(10K) | **100x** |
+### 📊 Global-attention scaling
+
+Dense VGGT global attention has theoretical complexity `O(S²P²)`. CoSA's
+retained-block computation is `O(SdP²)`, where `d` is the graph's measured
+degree after symmetric closure (typically greater than `k+1`). These are
+attention-only complexity bounds, not end-to-end wall-clock speedup claims.
 
 **See full results:** [docs/SPARSE_ATTENTION_RESULTS.md](docs/SPARSE_ATTENTION_RESULTS.md)
 

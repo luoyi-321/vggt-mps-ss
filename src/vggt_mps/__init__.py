@@ -35,6 +35,14 @@ from .probabilistic_aggregation import (
     ProbabilisticMultiViewFusion,
 )
 
+# CoSA V2 sparse global attention
+from .cosa_v2 import (
+    CoSAV2Config,
+    build_covisibility_graph,
+    make_vggt_cosa_v2,
+    remove_vggt_cosa_v2,
+)
+
 __all__ = [
     # Version info
     "__version__",
@@ -58,4 +66,9 @@ __all__ = [
     "probabilistic_depth_aggregation",
     "gmm_semantic_aggregation",
     "ProbabilisticMultiViewFusion",
+    # CoSA V2
+    "CoSAV2Config",
+    "build_covisibility_graph",
+    "make_vggt_cosa_v2",
+    "remove_vggt_cosa_v2",
 ]

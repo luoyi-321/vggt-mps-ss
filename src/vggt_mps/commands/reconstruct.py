@@ -4,7 +4,6 @@
 
 import sys
 from pathlib import Path
-import torch
 import numpy as np
 from PIL import Image
 import argparse
@@ -14,10 +13,10 @@ sys.path.insert(0, str(Path(__file__).parent.parent))
 
 from vggt_mps.config import (
     DEVICE, OUTPUT_DIR, CAMERA_CONFIG, PROCESSING_CONFIG,
-    SPARSE_CONFIG, EXPORT_FORMATS, get_model_path, is_model_available
+    EXPORT_FORMATS, is_model_available
 )
 from vggt_mps.vggt_core import VGGTProcessor
-from vggt_mps.vggt_sparse_attention import make_vggt_sparse
+from vggt_mps.cosa_v2 import make_vggt_cosa_v2
 from vggt_mps.visualization import create_visualizations
 from vggt_mps.utils.export import export_point_cloud
 
@@ -78,14 +77,19 @@ def run_reconstruction(args):
 
     # Apply sparse attention if requested
     if args.sparse:
-        print(f"⚡ Enabling sparse attention (O(n) memory scaling)")
-        print(f"  • Covisibility threshold: {SPARSE_CONFIG['covisibility_threshold']}")
-        processor.model = make_vggt_sparse(processor.model, device=DEVICE)
+        print("⚡ Enabling CoSA V2 sparse global attention")
+        print(f"  • Nearest neighbours: {args.sparse_k}")
+        processor.load_model()
+        if processor.model is not None:
+            processor.model = make_vggt_cosa_v2(
+                processor.model,
+                k_nearest=args.sparse_k,
+            )
 
     # Process images
     print("\n🔄 Processing images...")
     if args.sparse and len(images) > 10:
-        print(f"  💡 Sparse attention enabled - handling {len(images)} images efficiently")
+        print(f"  💡 CoSA V2 graph enabled for {len(images)} images")
 
     try:
         results = processor.process_images(images)

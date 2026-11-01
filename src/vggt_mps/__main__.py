@@ -45,7 +45,17 @@ Examples:
     # Reconstruct command
     recon_parser = subparsers.add_parser("reconstruct", help="3D reconstruction from images")
     recon_parser.add_argument("images", nargs="+", help="Image files to process")
-    recon_parser.add_argument("--sparse", action="store_true", help="Use sparse attention")
+    recon_parser.add_argument(
+        "--sparse",
+        action="store_true",
+        help="Use paper-aligned CoSA V2 sparse global attention",
+    )
+    recon_parser.add_argument(
+        "--sparse-k",
+        type=int,
+        default=3,
+        help="CoSA V2 non-self neighbours per frame (default: 3)",
+    )
     recon_parser.add_argument("--output", type=str, default="outputs", help="Output directory")
     recon_parser.add_argument("--export", choices=["ply", "obj", "glb"], help="Export format")
 
