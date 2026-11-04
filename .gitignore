@@ -21,7 +21,7 @@ repo/vggt/vggt_model.pt
 # Data
 tmp/
 data/
-models/
+/models/
 .benchmarks/
 *.jpg
 *.png
