@@ -195,12 +195,16 @@ class _CoSAV2Controller:
             )
         descriptors = descriptors.reshape(self.batch_size, self.frame_count, -1)
         with torch.no_grad():
-            self.frame_mask = build_covisibility_graph(
-                descriptors,
-                k_nearest=self.config.k_nearest,
-                symmetric=self.config.symmetric,
-            )
+            self.frame_mask = self.build_graph(descriptors)
         self.last_frame_mask = self.frame_mask.detach()
+
+    def build_graph(self, descriptors: Tensor) -> Tensor:
+        """Frame graph from ``[B, S, D]`` descriptors; subclasses may override."""
+        return build_covisibility_graph(
+            descriptors,
+            k_nearest=self.config.k_nearest,
+            symmetric=self.config.symmetric,
+        )
 
     def install(self) -> None:
         patch_embed = getattr(self.aggregator, "patch_embed", None)

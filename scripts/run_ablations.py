@@ -86,16 +86,57 @@ def prepare_co3d_image_dir(
     """
     import tempfile
 
+    import os
+
     frames = select_co3d_images(sequence_dir, num_views)
     if not frames:
         raise FileNotFoundError(f"No images in {sequence_dir / 'images'}")
 
+    # VGGT_SHUFFLE_FRAMES=<seed> feeds the same frames in a random order; the
+    # links get a rank prefix because find_images() sorts by name.
+    shuffle_seed = os.environ.get("VGGT_SHUFFLE_FRAMES")
+    if shuffle_seed is not None:
+        order = np.random.default_rng(int(shuffle_seed)).permutation(len(frames))
+        frames = [frames[i] for i in order]
+
     tmp_dir = Path(tempfile.mkdtemp(prefix="co3d_ablation_"))
-    for frame_path in frames:
-        link = tmp_dir / frame_path.name
+    for rank, frame_path in enumerate(frames):
+        name = frame_path.name
+        if shuffle_seed is not None:
+            name = f"{rank:04d}{SHUFFLE_SEPARATOR}{name}"
+        link = tmp_dir / name
         link.symlink_to(frame_path.resolve())
 
     return tmp_dir
+
+
+SHUFFLE_SEPARATOR = "__"
+
+
+def original_frame_name(name: str) -> str:
+    """Strip the rank prefix added by prepare_co3d_image_dir() when shuffling."""
+    prefix, sep, rest = name.partition(SHUFFLE_SEPARATOR)
+    return rest if sep and prefix.isdigit() else name
+
+
+def compute_pose_metrics(
+    pose_enc: Optional[np.ndarray], gt_extrinsics: Optional[np.ndarray]
+) -> Dict[str, float]:
+    """RRA/RTA@15/30 and AUC@30 of VGGT's predicted cameras against CO3D GT."""
+    if pose_enc is None or gt_extrinsics is None:
+        return {}
+    import torch
+    from vggt.utils.pose_enc import pose_encoding_to_extri_intri
+    from vggt_mps.pose_metrics import pose_metrics
+
+    extrinsics, _ = pose_encoding_to_extri_intri(
+        torch.from_numpy(pose_enc).float(), build_intrinsics=False
+    )
+    pred = extrinsics[0].double().numpy()
+    if pred.shape != gt_extrinsics.shape:
+        print(f"  Warning: pose shape {pred.shape} != GT {gt_extrinsics.shape}; pose metrics skipped.")
+        return {}
+    return pose_metrics(pred, gt_extrinsics)
 
 
 def load_co3d_gt_depths(
@@ -111,6 +152,7 @@ def load_co3d_gt_depths(
 
     results = []
     for fname in frame_names:
+        fname = original_frame_name(fname)
         try:
             depth, valid = load_co3d_gt_frame(sequence_dir, fname)
         except Exception as e:
@@ -236,6 +278,10 @@ def evaluate_co3d(
 # CoSA V2 graph sweeps (one model load, graph swapped in place)
 # ═══════════════════════════════════════════════════════════════
 
+TOPOLOGY_KEYS = ("components", "diameter", "algebraic_connectivity", "mean_index_distance")
+POSE_KEYS = ("rra15", "rta15", "rra30", "rta30", "auc30", "rot_err_mean", "trans_err_mean")
+
+
 def _sparse_impl() -> str:
     import os
     return os.environ.get("VGGT_SPARSE_IMPL", "cosa_v2")
@@ -249,6 +295,7 @@ def _run_graph_config(
     k: int,
     n_runs: int,
     gt_depths: Optional[List[Optional[np.ndarray]]] = None,
+    gt_extrinsics: Optional[np.ndarray] = None,
 ) -> Dict[str, Any]:
     """Time and score one frame-graph configuration on an already-loaded model.
 
@@ -256,10 +303,11 @@ def _run_graph_config(
     different graph (seed = run index), so the spread covers graph variance.
     """
     from evaluate_vggt import evaluate, clear_memory
-    from vggt_mps.cosa_baselines import make_vggt_frame_graph_sparse
+    from vggt_mps.cosa_baselines import last_graph_statistics, make_vggt_frame_graph_sparse
     from vggt_mps.cosa_v2 import remove_vggt_cosa_v2
 
     runs = []
+    topology = []
     for run in range(n_runs):
         remove_vggt_cosa_v2(model)
         if graph is not None:
@@ -271,7 +319,11 @@ def _run_graph_config(
             k_nearest=k, max_images=max_images, model=model,
         )
         gt_m = compute_gt_depth_metrics(m.raw_depth, gt_depths) if gt_depths else {}
+        gt_m.update(compute_pose_metrics(m.raw_pose_enc, gt_extrinsics))
         runs.append((m, gt_m))
+        stats = last_graph_statistics(model) if graph is not None else None
+        if stats is not None:
+            topology.append(stats)
         clear_memory()
     remove_vggt_cosa_v2(model)
 
@@ -300,18 +352,31 @@ def _run_graph_config(
         "kv_fraction": float(np.mean([m.kv_fraction for m, _ in runs])),
         "n_runs": n_runs,
     }
+    for key in TOPOLOGY_KEYS:
+        if topology:
+            config[key] = float(np.mean([t[key] for t in topology]))
     if gt_depths:
         for key in ("gt_mae", "gt_rmse", "gt_abs_rel", "gt_delta1"):
             config[key], config[f"{key}_std"] = mean_std([g.get(key) for _, g in runs])
         config["gt_frames"] = runs[-1][1].get("gt_frames", 0)
+    if gt_extrinsics is not None:
+        for key in POSE_KEYS:
+            config[key], config[f"{key}_std"] = mean_std([g.get(key) for _, g in runs])
 
     line = (f"  Time: {config['time_ms']:.1f} ± {config['time_std']:.1f} ms | "
             f"Peak mem: {config['memory_mb']:.1f} MB")
     if graph is not None:
         line += (f" | Sparsity: {config['sparsity'] * 100:.1f}% "
                  f"(deg {config['mean_degree']:.2f}, max {config['max_degree']})")
+    if topology:
+        line += (f" | diam {config['diameter']:.1f}, "
+                 f"gap {config['algebraic_connectivity']:.3f}, "
+                 f"idx-dist {config['mean_index_distance']:.3f}")
     if gt_depths and config.get("gt_abs_rel", -1) >= 0:
         line += f" | AbsRel: {config['gt_abs_rel']:.4f} δ1: {config['gt_delta1']:.1f}%"
+    if config.get("auc30", -1) >= 0 and gt_extrinsics is not None:
+        line += (f" | RRA30 {config['rra30'] * 100:.1f} RTA30 {config['rta30'] * 100:.1f} "
+                 f"AUC30 {config['auc30'] * 100:.1f}")
     print(line)
     return config
 
@@ -336,6 +401,14 @@ def _run_graph_sweep(
     if gt_depths is not None and not any(g is not None for g in gt_depths):
         print("  Warning: no CO3D GT depth found for these frames; GT metrics skipped.")
         gt_depths = None
+    gt_extrinsics = None
+    if sequence_dir:
+        from vggt_mps.co3d_utils import load_co3d_gt_extrinsics
+        gt_extrinsics = load_co3d_gt_extrinsics(
+            sequence_dir, [original_frame_name(name) for name in image_names]
+        )
+        if gt_extrinsics is None:
+            print("  Warning: no CO3D GT cameras for these frames; pose metrics skipped.")
 
     for _, graph, k in configs:
         if graph is not None and k >= n - 1:
@@ -358,7 +431,7 @@ def _run_graph_sweep(
     for name, graph, k in configs:
         print(f"\n--- {name} ---")
         results["configurations"][name] = _run_graph_config(
-            model, image_dir, max_images, graph, k, n_runs, gt_depths
+            model, image_dir, max_images, graph, k, n_runs, gt_depths, gt_extrinsics
         )
     del model
     clear_memory()
@@ -388,10 +461,12 @@ def run_k_nearest_ablation(
     When sequence_dir is provided, also evaluates against CO3D GT depth.
     """
     if _sparse_impl() == "cosa_v2":
-        configs = [("dense", None, 0)] + [(f"k={k}", "cosa", k) for k in k_values]
+        import os
+        graph = os.environ.get("VGGT_GRAPH", "cosa")
+        configs = [("dense", None, 0)] + [(f"k={k}", graph, k) for k in k_values]
         results = _run_graph_sweep(
             "k_nearest", image_dir, configs, max_images, n_runs,
-            output_file, sequence_dir, extra={"k_values": k_values},
+            output_file, sequence_dir, extra={"k_values": k_values, "graph": graph},
         )
         return results
 
@@ -592,10 +667,10 @@ def run_mask_type_ablation(
     random (seed = run index), sliding_window/temporal and uniform (strided).
     """
     if _sparse_impl() == "cosa_v2":
-        from vggt_mps.cosa_baselines import normalize_graph_type
+        from vggt_mps.cosa_baselines import normalize_graph_spec
 
         configs = [("dense", None, 0)] + [
-            (mask_type, normalize_graph_type(mask_type), k_nearest)
+            (mask_type, normalize_graph_spec(mask_type), k_nearest)
             for mask_type in mask_types
         ]
         return _run_graph_sweep(
@@ -844,6 +919,39 @@ def run_soft_mask_ablation(
 # Multi-sequence aggregation
 # ═══════════════════════════════════════════════════════════════
 
+def _write_multi_sequence(
+    all_seq_results: Dict[str, Any], output_file: Optional[Path]
+) -> Dict[str, Any]:
+    """Average per-config metrics over sequences and (optionally) save JSON."""
+    aggregated = {"sequences": all_seq_results, "n_sequences": len(all_seq_results)}
+
+    # Compute per-config averages
+    if all_seq_results:
+        config_keys = set()
+        for sr in all_seq_results.values():
+            config_keys.update(sr.get("configurations", {}).keys())
+
+        averages = {}
+        for ck in config_keys:
+            values = {}
+            for sr in all_seq_results.values():
+                cfg = sr.get("configurations", {}).get(ck, {})
+                for metric_key in ["time_ms", "memory_mb", "sparsity", "mean_degree",
+                                   "kv_fraction", "gt_mae", "gt_rmse", "gt_abs_rel",
+                                   "gt_delta1", *TOPOLOGY_KEYS, *POSE_KEYS]:
+                    if metric_key in cfg and cfg[metric_key] is not None and cfg[metric_key] >= 0:
+                        values.setdefault(metric_key, []).append(cfg[metric_key])
+            averages[ck] = {k: float(np.mean(v)) for k, v in values.items()}
+
+        aggregated["averaged_configs"] = averages
+
+    if output_file:
+        output_file.parent.mkdir(parents=True, exist_ok=True)
+        with open(output_file, "w") as f:
+            json.dump(aggregated, f, indent=2)
+    return aggregated
+
+
 def run_multi_sequence_ablation(
     ablation_func,
     co3d_dir: Path,
@@ -854,6 +962,10 @@ def run_multi_sequence_ablation(
 ) -> Dict[str, Any]:
     """
     Run an ablation across multiple CO3D sequences and aggregate results.
+
+    Results are written after every sequence, and sequences already present in
+    an existing ``output_file`` are skipped, so a crashed run can be resumed by
+    rerunning the same command.
     """
     sequences = find_co3d_sequences(co3d_dir, max_sequences)
     if not sequences:
@@ -862,8 +974,16 @@ def run_multi_sequence_ablation(
 
     print(f"\n🔁 Running ablation across {len(sequences)} CO3D sequences")
     all_seq_results = {}
+    if output_file and output_file.exists():
+        with open(output_file) as f:
+            all_seq_results = json.load(f).get("sequences", {})
+        if all_seq_results:
+            print(f"  Resuming: {len(all_seq_results)} sequence(s) already in {output_file}")
 
     for seq in sequences:
+        if seq.name in all_seq_results:
+            print(f"\n⏭️  Skipping {seq.name} (already done)")
+            continue
         print(f"\n{'═' * 70}")
         print(f"📂 Sequence: {seq.name}")
         print(f"{'═' * 70}")
@@ -884,34 +1004,11 @@ def run_multi_sequence_ablation(
         except Exception as e:
             print(f"  ⚠️ Error on {seq.name}: {e}")
             continue
+        if output_file:
+            _write_multi_sequence(all_seq_results, output_file)
 
-    # Aggregate across sequences
-    aggregated = {"sequences": all_seq_results, "n_sequences": len(all_seq_results)}
-
-    # Compute per-config averages
-    if all_seq_results:
-        config_keys = set()
-        for sr in all_seq_results.values():
-            config_keys.update(sr.get("configurations", {}).keys())
-
-        averages = {}
-        for ck in config_keys:
-            values = {}
-            for sr in all_seq_results.values():
-                cfg = sr.get("configurations", {}).get(ck, {})
-                for metric_key in ["time_ms", "memory_mb", "sparsity", "mean_degree",
-                                   "kv_fraction", "gt_mae", "gt_rmse", "gt_abs_rel",
-                                   "gt_delta1"]:
-                    if metric_key in cfg and cfg[metric_key] is not None and cfg[metric_key] >= 0:
-                        values.setdefault(metric_key, []).append(cfg[metric_key])
-            averages[ck] = {k: float(np.mean(v)) for k, v in values.items()}
-
-        aggregated["averaged_configs"] = averages
-
+    aggregated = _write_multi_sequence(all_seq_results, output_file)
     if output_file:
-        output_file.parent.mkdir(parents=True, exist_ok=True)
-        with open(output_file, "w") as f:
-            json.dump(aggregated, f, indent=2)
         print(f"\n📄 Aggregated results saved to: {output_file}")
 
     # Print summary table
@@ -1210,16 +1307,42 @@ def main():
              "measured sparsity. legacy: old make_vggt_sparse (threshold OR top-k). "
              "threshold/soft_mask/covis_mode ablations always use legacy.",
     )
+    parser.add_argument(
+        "--graph", type=str, default=None,
+        help="Frame graph for the k_nearest sweep: cosa (default), random, temporal, "
+             "uniform, bridge[:b], mmr[:lambda]. mask_type takes graphs via --mask-types.",
+    )
+
+    parser.add_argument(
+        "--shuffle-frames", type=int, default=None, metavar="SEED",
+        help="Feed the sampled CO3D frames in a random order (seeded), to test "
+             "whether a graph depends on sequence order.",
+    )
+    parser.add_argument(
+        "--allow-cpu", action="store_true",
+        help="Run even if no GPU (CUDA/MPS) is available. Timing and memory are "
+             "meaningless on CPU, so this is off by default.",
+    )
 
     args = parser.parse_args()
 
     import os
+    from evaluate_vggt import get_device
+    if get_device().type == "cpu" and not args.allow_cpu:
+        print("❌ No GPU available (torch.cuda.is_available() is False). Refusing to run on CPU; "
+              "fix the GPU (e.g. restart the container) or pass --allow-cpu.")
+        sys.exit(2)
+    if args.shuffle_frames is not None:
+        os.environ["VGGT_SHUFFLE_FRAMES"] = str(args.shuffle_frames)
     legacy_only = {"threshold", "soft_mask", "covis_mode"}
     if args.ablation in legacy_only and args.sparse_impl == "cosa_v2":
         print(f"Note: '{args.ablation}' only exists in the legacy implementation; "
               "running with --sparse-impl legacy.")
         args.sparse_impl = "legacy"
     os.environ["VGGT_SPARSE_IMPL"] = args.sparse_impl
+    if args.graph:
+        from vggt_mps.cosa_baselines import normalize_graph_spec
+        os.environ["VGGT_GRAPH"] = normalize_graph_spec(args.graph)
 
     # Parse lists
     k_values = [int(x.strip()) for x in args.k_values.split(",")]

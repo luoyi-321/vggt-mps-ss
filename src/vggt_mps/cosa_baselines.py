@@ -10,20 +10,35 @@ rule differs, so an ablation isolates the value of the covisibility signal:
 * ``temporal`` -- k nearest frames by index (sliding window)
 * ``uniform``  -- k frames at evenly spaced circular offsets (strided)
 
+Descriptor-driven variants that trade covisibility against coverage:
+
+* ``bridge``   -- ``k - b`` most similar frames plus ``b`` long-range bridge
+  edges at evenly spaced circular index offsets (``b = max(1, k // 3)``)
+* ``mmr``      -- greedy maximal marginal relevance: each new neighbour
+  maximizes ``sim(i, j) - lambda * max_n sim(j, n)`` over the neighbours
+  ``n`` already chosen; ``lambda = 0`` is exactly ``cosa``
+
+Options can be given inline as ``"bridge:2"`` (``b``) or ``"mmr:0.3"``
+(``lambda``); see :func:`parse_graph_spec`.
+
 Sparsity must be reported from the graph that was actually used, so
-:func:`graph_statistics` measures it from the boolean frame mask.
+:func:`graph_statistics` measures it from the boolean frame mask, together
+with connectivity (components, diameter, spectral gap) of that graph.
 """
 
 from __future__ import annotations
 
-from typing import Dict, Optional
+from typing import Any, Dict, Optional, Tuple
 
 import torch
+import torch.nn.functional as F
 from torch import Tensor, nn
 
 from .cosa_v2 import CoSAV2Config, _CoSAV2Controller, make_vggt_cosa_v2
 
-GRAPH_TYPES = ("cosa", "random", "temporal", "uniform")
+GRAPH_TYPES = ("cosa", "random", "temporal", "uniform", "bridge", "mmr")
+DESCRIPTOR_GRAPHS = ("bridge", "mmr")
+DEFAULT_MMR_LAMBDA = 0.5
 
 # Names used by older ablation scripts and configs.
 GRAPH_ALIASES = {
@@ -39,6 +54,29 @@ def normalize_graph_type(graph_type: str) -> str:
     if graph_type not in GRAPH_TYPES:
         raise ValueError(f"unknown graph type {graph_type!r}; expected one of {GRAPH_TYPES}")
     return graph_type
+
+
+def parse_graph_spec(spec: str) -> Tuple[str, Dict[str, Any]]:
+    """Split ``"bridge:2"`` / ``"mmr:0.3"`` into a graph type and its options."""
+    name, _, value = spec.partition(":")
+    graph_type = normalize_graph_type(name.strip())
+    options: Dict[str, Any] = {}
+    if value:
+        if graph_type == "bridge":
+            options["n_bridge"] = int(value)
+        elif graph_type == "mmr":
+            options["mmr_lambda"] = float(value)
+        else:
+            raise ValueError(f"graph {graph_type!r} takes no option (got {spec!r})")
+    return graph_type, options
+
+
+def normalize_graph_spec(spec: str) -> str:
+    """Canonical spec string, e.g. ``"covisibility"`` -> ``"cosa"``."""
+    graph_type, options = parse_graph_spec(spec)
+    if not options:
+        return graph_type
+    return f"{graph_type}:{next(iter(options.values()))}"
 
 
 def _finalize(neighbours: Tensor, batch_size: int, frame_count: int, symmetric: bool) -> Tensor:
@@ -107,6 +145,137 @@ def build_uniform_graph(
     return _finalize(neighbours.to(device), batch_size, frame_count, symmetric)
 
 
+def _similarities(descriptors: Tensor) -> Tensor:
+    if descriptors.ndim == 2:
+        descriptors = descriptors.unsqueeze(0)
+    features = F.normalize(descriptors.float(), p=2, dim=-1)
+    return features @ features.transpose(-2, -1)
+
+
+def build_bridge_graph(
+    descriptors: Tensor,
+    k_nearest: int = 3,
+    symmetric: bool = True,
+    n_bridge: Optional[int] = None,
+) -> Tensor:
+    """Top-(k - b) covisibility neighbours plus ``b`` long-range bridge edges.
+
+    Bridge ``j`` (1..b) goes to the unused frame whose circular index offset is
+    closest to ``j * S / (b + 1)``, so every row keeps exactly
+    ``min(k, S-1)`` non-self neighbours before closure.  For ordered sequences
+    (CO3D) bridges are long-range in time; for unordered collections they act
+    as quasi-random shortcuts.
+    """
+    similarities = _similarities(descriptors)
+    batch_size, frame_count, _ = similarities.shape
+    device = similarities.device
+    effective_k = min(k_nearest, max(frame_count - 1, 0))
+    if n_bridge is None:
+        n_bridge = max(1, effective_k // 3) if effective_k >= 2 else 0
+    n_bridge = max(0, min(n_bridge, effective_k))
+    n_local = effective_k - n_bridge
+
+    eye = torch.eye(frame_count, dtype=torch.bool, device=device)
+    used = eye.expand(batch_size, -1, -1).clone()
+    if n_local:
+        scores = similarities.masked_fill(eye, float("-inf"))
+        used.scatter_(-1, scores.topk(n_local, dim=-1).indices, True)
+
+    index = torch.arange(frame_count, device=device)
+    offset = ((index[None, :] - index[:, None]) % frame_count).float()
+    for j in range(1, n_bridge + 1):
+        target = (j * frame_count) // (n_bridge + 1)
+        cost = (offset - target).abs().expand(batch_size, -1, -1).masked_fill(used, float("inf"))
+        used.scatter_(-1, cost.argmin(dim=-1, keepdim=True), True)
+
+    if symmetric:
+        used = used | used.transpose(-2, -1)
+    return used
+
+
+def build_mmr_graph(
+    descriptors: Tensor,
+    k_nearest: int = 3,
+    symmetric: bool = True,
+    mmr_lambda: float = DEFAULT_MMR_LAMBDA,
+) -> Tensor:
+    """Greedy maximal-marginal-relevance neighbours (covisible but not redundant).
+
+    Step ``t`` picks ``argmax_j sim(i, j) - lambda * max_{n in N_i} sim(j, n)``
+    over frames not yet chosen; redundancy starts at 0, so the first neighbour
+    is the most similar frame and ``lambda = 0`` reproduces CoSA top-k.
+    """
+    similarities = _similarities(descriptors)
+    batch_size, frame_count, _ = similarities.shape
+    device = similarities.device
+    effective_k = min(k_nearest, max(frame_count - 1, 0))
+
+    eye = torch.eye(frame_count, dtype=torch.bool, device=device)
+    chosen = eye.expand(batch_size, -1, -1).clone()
+    redundancy = torch.zeros_like(similarities)
+    for _ in range(effective_k):
+        scores = (similarities - mmr_lambda * redundancy).masked_fill(chosen, float("-inf"))
+        pick = scores.argmax(dim=-1, keepdim=True)
+        chosen.scatter_(-1, pick, True)
+        # Row i of picked_rows is sim(pick_i, :).
+        picked_rows = similarities.gather(1, pick.expand(-1, -1, frame_count))
+        redundancy = torch.maximum(redundancy, picked_rows)
+
+    if symmetric:
+        chosen = chosen | chosen.transpose(-2, -1)
+    return chosen
+
+
+def graph_connectivity(frame_mask: Tensor) -> Dict[str, float]:
+    """Topology of the undirected frame graph, averaged over the batch.
+
+    Returns:
+        ``components``: number of connected components.
+        ``diameter``: longest shortest path in hops, ``-1`` if disconnected.
+        ``algebraic_connectivity``: second-smallest eigenvalue of the
+        normalized Laplacian (spectral gap; 0 iff disconnected).
+        ``mean_index_distance``: mean ``|i - j| / S`` over edges, i.e. how far
+        apart in the sequence linked frames are.
+    """
+    if frame_mask.ndim == 2:
+        frame_mask = frame_mask.unsqueeze(0)
+    mask = frame_mask.bool().cpu()
+    frame_count = mask.shape[-1]
+    eye = torch.eye(frame_count, dtype=torch.bool)
+    index = torch.arange(frame_count, dtype=torch.float64)
+    distance = (index[None, :] - index[:, None]).abs() / max(frame_count, 1)
+
+    totals = {"components": 0.0, "diameter": 0.0, "algebraic_connectivity": 0.0,
+              "mean_index_distance": 0.0}
+    for graph in mask:
+        adjacency = (graph | graph.T) & ~eye
+        step = (adjacency | eye).float()
+        reach, hops = eye.clone(), 0
+        while True:
+            expanded = (reach.float() @ step) > 0
+            if torch.equal(expanded, reach):
+                break
+            reach, hops = expanded, hops + 1
+        components = len({tuple(row.nonzero().flatten().tolist()) for row in reach})
+
+        degree = adjacency.sum(-1).double()
+        inv_sqrt = torch.where(degree > 0, degree.rsqrt(), torch.zeros_like(degree))
+        laplacian = torch.eye(frame_count, dtype=torch.float64) - (
+            inv_sqrt[:, None] * adjacency.double() * inv_sqrt[None, :]
+        )
+        eigenvalues = torch.linalg.eigvalsh(laplacian)
+        spectral_gap = float(eigenvalues[1]) if frame_count > 1 else 0.0
+
+        edges = adjacency.sum()
+        totals["components"] += components
+        totals["diameter"] += hops if components == 1 else -1
+        totals["algebraic_connectivity"] += max(spectral_gap, 0.0) if components == 1 else 0.0
+        totals["mean_index_distance"] += (
+            float((distance * adjacency).sum() / edges) if edges else 0.0
+        )
+    return {key: value / mask.shape[0] for key, value in totals.items()}
+
+
 def graph_statistics(frame_mask: Tensor) -> Dict[str, float]:
     """Measure the frame graph that was actually used.
 
@@ -117,6 +286,7 @@ def graph_statistics(frame_mask: Tensor) -> Dict[str, float]:
         ``mean_degree`` / ``min_degree`` / ``max_degree``: non-self neighbours per frame.
         ``kv_fraction``: fraction of key/value blocks each query attends to,
         including itself -- the ratio of global-attention FLOPs to dense.
+        Plus the connectivity keys of :func:`graph_connectivity`.
     """
     if frame_mask.ndim == 2:
         frame_mask = frame_mask.unsqueeze(0)
@@ -134,18 +304,38 @@ def graph_statistics(frame_mask: Tensor) -> Dict[str, float]:
         "min_degree": int(degree.min()),
         "max_degree": int(degree.max()),
         "kv_fraction": float(mask.float().mean()),
+        **graph_connectivity(mask),
     }
 
 
 class _FrameGraphController(_CoSAV2Controller):
     """CoSA V2 controller whose frame graph comes from a baseline rule."""
 
-    def __init__(self, aggregator: nn.Module, config: CoSAV2Config, graph_type: str, seed: int):
+    def __init__(
+        self,
+        aggregator: nn.Module,
+        config: CoSAV2Config,
+        graph_type: str,
+        seed: int,
+        n_bridge: Optional[int] = None,
+        mmr_lambda: float = DEFAULT_MMR_LAMBDA,
+    ):
         super().__init__(aggregator, config)
         self.graph_type = graph_type
         self.seed = seed
+        self.n_bridge = n_bridge
+        self.mmr_lambda = mmr_lambda
+
+    def build_graph(self, descriptors: Tensor) -> Tensor:
+        k, symmetric = self.config.k_nearest, self.config.symmetric
+        if self.graph_type == "bridge":
+            return build_bridge_graph(descriptors, k, symmetric, n_bridge=self.n_bridge)
+        return build_mmr_graph(descriptors, k, symmetric, mmr_lambda=self.mmr_lambda)
 
     def capture_descriptors(self, module, inputs, output) -> None:
+        if self.graph_type in DESCRIPTOR_GRAPHS:
+            super().capture_descriptors(module, inputs, output)
+            return
         if isinstance(output, dict):
             reference = next(v for v in output.values() if torch.is_tensor(v))
         else:
@@ -169,13 +359,21 @@ def make_vggt_frame_graph_sparse(
     k_nearest: int = 3,
     symmetric: bool = True,
     seed: int = 0,
+    n_bridge: Optional[int] = None,
+    mmr_lambda: Optional[float] = None,
 ) -> nn.Module:
     """Install CoSA V2 block-sparse global attention with a chosen frame graph.
 
+    ``graph`` may carry an inline option (``"bridge:2"``, ``"mmr:0.3"``);
+    explicit ``n_bridge`` / ``mmr_lambda`` arguments take precedence.
     ``graph="cosa"`` is identical to :func:`make_vggt_cosa_v2`.  Remove with
     :func:`vggt_mps.cosa_v2.remove_vggt_cosa_v2`.
     """
-    graph = normalize_graph_type(graph)
+    graph, options = parse_graph_spec(graph)
+    if n_bridge is not None:
+        options["n_bridge"] = n_bridge
+    if mmr_lambda is not None:
+        options["mmr_lambda"] = mmr_lambda
     if graph == "cosa":
         return make_vggt_cosa_v2(vggt_model, k_nearest=k_nearest, symmetric=symmetric)
     if getattr(vggt_model, "_cosa_v2_controller", None) is not None:
@@ -189,6 +387,7 @@ def make_vggt_frame_graph_sparse(
         CoSAV2Config(k_nearest=k_nearest, symmetric=symmetric),
         graph_type=graph,
         seed=seed,
+        **options,
     )
     controller.install()
     object.__setattr__(vggt_model, "_cosa_v2_controller", controller)
@@ -202,17 +401,26 @@ def last_graph_statistics(vggt_model: nn.Module) -> Optional[Dict[str, float]]:
         return None
     stats = graph_statistics(controller.last_frame_mask)
     stats["graph"] = getattr(controller, "graph_type", "cosa")
+    if stats["graph"] == "bridge":
+        stats["n_bridge"] = controller.n_bridge
+    elif stats["graph"] == "mmr":
+        stats["mmr_lambda"] = controller.mmr_lambda
     stats["descriptor_source"] = controller.descriptor_source
     return stats
 
 
 __all__ = [
     "GRAPH_TYPES",
+    "build_bridge_graph",
+    "build_mmr_graph",
     "build_random_graph",
     "build_temporal_graph",
     "build_uniform_graph",
+    "graph_connectivity",
     "graph_statistics",
     "last_graph_statistics",
     "make_vggt_frame_graph_sparse",
+    "normalize_graph_spec",
     "normalize_graph_type",
+    "parse_graph_spec",
 ]

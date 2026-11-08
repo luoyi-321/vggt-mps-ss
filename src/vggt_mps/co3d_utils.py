@@ -102,6 +102,25 @@ def load_co3d_gt_frame(
     return depth, valid
 
 
+def load_co3d_gt_extrinsics(
+    sequence_dir: Path, image_names
+) -> Optional[np.ndarray]:
+    """GT world-to-camera extrinsics ``[S, 3, 4]`` (OpenCV) for the given frames.
+
+    Returns ``None`` if any frame lacks a ``viewpoint`` annotation.
+    """
+    from .pose_metrics import pytorch3d_to_opencv_extrinsic
+
+    extrinsics = []
+    for image_name in image_names:
+        annotation = find_frame_annotation(Path(sequence_dir), Path(image_name).name)
+        viewpoint = (annotation or {}).get("viewpoint")
+        if not viewpoint or "R" not in viewpoint or "T" not in viewpoint:
+            return None
+        extrinsics.append(pytorch3d_to_opencv_extrinsic(viewpoint["R"], viewpoint["T"]))
+    return np.stack(extrinsics)
+
+
 def vggt_crop_geometry(
     width: int, height: int, target_size: int = VGGT_TARGET_SIZE
 ) -> Tuple[int, int, int]:
@@ -150,6 +169,7 @@ __all__ = [
     "find_frame_annotation",
     "load_co3d_depth",
     "load_co3d_depth_mask",
+    "load_co3d_gt_extrinsics",
     "load_co3d_gt_frame",
     "unpad_prediction",
     "vggt_crop_geometry",

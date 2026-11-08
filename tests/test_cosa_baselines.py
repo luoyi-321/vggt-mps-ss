@@ -7,15 +7,20 @@ import torch
 
 from tests.test_cosa_v2 import TinyVGGT
 from vggt_mps.cosa_baselines import (
+    build_bridge_graph,
+    build_mmr_graph,
     build_random_graph,
     build_temporal_graph,
     build_uniform_graph,
     graph_statistics,
     last_graph_statistics,
+    graph_connectivity,
     make_vggt_frame_graph_sparse,
+    normalize_graph_spec,
     normalize_graph_type,
+    parse_graph_spec,
 )
-from vggt_mps.cosa_v2 import remove_vggt_cosa_v2
+from vggt_mps.cosa_v2 import build_covisibility_graph, remove_vggt_cosa_v2
 
 BUILDERS = {
     "random": lambda b, s, k, sym: build_random_graph(b, s, k, sym, seed=3),
@@ -78,6 +83,10 @@ def test_graph_statistics_are_measured_from_mask():
     assert stats["min_degree"] == 0
     assert stats["max_degree"] == 2
     assert stats["kv_fraction"] == pytest.approx(8 / 16)
+    # Frame 3 is isolated.
+    assert stats["components"] == 2
+    assert stats["diameter"] == -1
+    assert stats["algebraic_connectivity"] == 0.0
 
 
 def test_aliases_map_to_graph_types():
@@ -87,7 +96,76 @@ def test_aliases_map_to_graph_types():
         normalize_graph_type("bogus")
 
 
-@pytest.mark.parametrize("graph", ["cosa", "random", "temporal", "uniform"])
+def test_connectivity_of_path_and_ring():
+    path = torch.eye(6, dtype=torch.bool)
+    for i in range(5):
+        path[i, i + 1] = path[i + 1, i] = True
+    stats = graph_connectivity(path)
+    assert stats["components"] == 1
+    assert stats["diameter"] == 5
+    assert stats["mean_index_distance"] == pytest.approx(1 / 6)
+
+    ring = path.clone()
+    ring[0, 5] = ring[5, 0] = True
+    ring_stats = graph_connectivity(ring)
+    assert ring_stats["diameter"] == 3
+    assert ring_stats["algebraic_connectivity"] > stats["algebraic_connectivity"] > 0
+
+
+def _clustered_descriptors(frames=12, dim=16, seed=0):
+    # Smoothly drifting descriptors: neighbours in index are most similar.
+    generator = torch.Generator().manual_seed(seed)
+    base = torch.randn(dim, generator=generator)
+    drift = torch.randn(frames, dim, generator=generator).cumsum(0) * 0.3
+    return (base + drift).unsqueeze(0)
+
+
+def test_bridge_graph_keeps_budget_and_adds_long_range_edges():
+    descriptors = _clustered_descriptors()
+    directed = build_bridge_graph(descriptors, k_nearest=3, symmetric=False)
+    assert torch.all(directed.sum(-1) == 4)
+    # Default b = max(1, k // 3) = 1: two covisibility edges are kept.
+    local = build_covisibility_graph(descriptors, k_nearest=2, symmetric=False)
+    assert torch.all(directed >= local)
+    stats = graph_connectivity(build_bridge_graph(descriptors, k_nearest=3))
+    cosa_stats = graph_connectivity(build_covisibility_graph(descriptors, k_nearest=3))
+    assert stats["mean_index_distance"] > cosa_stats["mean_index_distance"]
+    assert stats["components"] == 1
+
+    # b = 0 is plain CoSA; b = k is uniform-like and still exactly k edges.
+    assert torch.equal(
+        build_bridge_graph(descriptors, 3, n_bridge=0),
+        build_covisibility_graph(descriptors, 3),
+    )
+    assert torch.all(build_bridge_graph(descriptors, 3, False, n_bridge=3).sum(-1) == 4)
+
+
+def test_mmr_graph_reduces_to_cosa_and_diversifies():
+    descriptors = _clustered_descriptors()
+    assert torch.equal(
+        build_mmr_graph(descriptors, 3, mmr_lambda=0.0),
+        build_covisibility_graph(descriptors, 3),
+    )
+    directed = build_mmr_graph(descriptors, 3, symmetric=False, mmr_lambda=1.0)
+    assert torch.all(directed.sum(-1) == 4)
+    # The most similar frame is always the first pick.
+    top1 = build_covisibility_graph(descriptors, 1, symmetric=False)
+    assert torch.all(directed >= top1)
+    assert not torch.equal(directed, build_covisibility_graph(descriptors, 3, False))
+
+
+def test_graph_specs():
+    assert parse_graph_spec("bridge:2") == ("bridge", {"n_bridge": 2})
+    assert parse_graph_spec("mmr:0.3") == ("mmr", {"mmr_lambda": 0.3})
+    assert normalize_graph_spec("covisibility") == "cosa"
+    assert normalize_graph_spec("mmr:0.3") == "mmr:0.3"
+    with pytest.raises(ValueError):
+        parse_graph_spec("uniform:2")
+
+
+@pytest.mark.parametrize(
+    "graph", ["cosa", "random", "temporal", "uniform", "bridge", "mmr", "mmr:1.0"]
+)
 def test_frame_graph_patch_reports_used_graph_and_is_reversible(graph):
     dense = TinyVGGT().eval()
     images = torch.randn(1, 5, 3, 4, 4)
@@ -97,7 +175,8 @@ def test_frame_graph_patch_reports_used_graph_and_is_reversible(graph):
     make_vggt_frame_graph_sparse(sparse, graph=graph, k_nearest=1)
     assert sparse(images).shape == expected.shape
     stats = last_graph_statistics(sparse)
-    assert stats["graph"] == graph
+    assert stats["graph"] == graph.split(":")[0]
+    assert stats["components"] >= 1
     assert stats["frames"] == 5
     assert 1 <= stats["min_degree"] <= stats["max_degree"]
     assert stats["sparsity"] > 0

@@ -82,6 +82,8 @@ class EvaluationMetrics:
     # Raw depth prediction [1, S, H, W, 1] from the timed forward pass
     # (not serialized; lets callers score GT without a second forward).
     raw_depth: Optional[np.ndarray] = field(default=None, repr=False)
+    # Raw camera pose encoding [1, S, 9] from the same forward pass.
+    raw_pose_enc: Optional[np.ndarray] = field(default=None, repr=False)
 
     def to_dict(self) -> Dict[str, Any]:
         return {
@@ -572,6 +574,8 @@ def evaluate(
 
     # Extract predictions
     depth_pred = predictions['depth'].float().cpu().numpy()
+    pose_enc = predictions.get('pose_enc')
+    pose_enc = pose_enc.float().cpu().numpy() if pose_enc is not None else None
     del predictions
 
     # Sparsity: measured from the frame mask CoSA V2 actually used; the legacy
@@ -608,6 +612,7 @@ def evaluate(
         sparsity_ratio=sparsity_ratio,
         sparsity_source=sparsity_source,
         raw_depth=depth_pred,
+        raw_pose_enc=pose_enc,
     )
     if graph_stats is not None:
         metrics.graph = graph_stats["graph"]
@@ -1013,6 +1018,7 @@ def run_with_statistics(
         kv_fraction=all_metrics[0].kv_fraction,
         sparsity_source=all_metrics[0].sparsity_source,
         raw_depth=all_metrics[-1].raw_depth,
+        raw_pose_enc=all_metrics[-1].raw_pose_enc,
         n_runs=n_runs
     )
 
@@ -1085,13 +1091,20 @@ def main():
                        help="Print hardware info")
     parser.add_argument("--sparse-impl", choices=["cosa_v2", "legacy"], default=None,
                        help="Sparse implementation for --mode sparse (default: cosa_v2)")
-    parser.add_argument("--graph", choices=["cosa", "random", "temporal", "uniform"],
-                       default=None,
-                       help="CoSA V2 frame graph (default: cosa = DINOv2 CLS top-k)")
+    parser.add_argument("--graph", type=str, default=None,
+                       help="CoSA V2 frame graph: cosa (default, DINOv2 CLS top-k), "
+                            "random, temporal, uniform, bridge[:b], mmr[:lambda]")
     parser.add_argument("--seed", type=int, default=None,
                        help="Seed for --graph random (default: 0)")
+    parser.add_argument("--allow-cpu", action="store_true",
+                       help="Run even if no GPU (CUDA/MPS) is available")
 
     args = parser.parse_args()
+
+    if get_device().type == "cpu" and not args.allow_cpu:
+        print("Error: no GPU available (torch.cuda.is_available() is False). "
+              "Fix the GPU or pass --allow-cpu.")
+        sys.exit(2)
 
     # load_model() reads these, so every mode below (scaling, comparison,
     # statistics) uses the same sparse configuration.
@@ -1099,7 +1112,8 @@ def main():
     if args.sparse_impl:
         os.environ["VGGT_SPARSE_IMPL"] = args.sparse_impl
     if args.graph:
-        os.environ["VGGT_GRAPH"] = args.graph
+        from vggt_mps.cosa_baselines import normalize_graph_spec
+        os.environ["VGGT_GRAPH"] = normalize_graph_spec(args.graph)
     if args.seed is not None:
         os.environ["VGGT_GRAPH_SEED"] = str(args.seed)
 
