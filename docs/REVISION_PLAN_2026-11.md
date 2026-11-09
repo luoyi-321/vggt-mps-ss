@@ -22,6 +22,27 @@ Status as of 2026-11-08. Supersedes the experiment sections of `PAPER_PLAN_v2.md
 - Small graph diameter alone does not help: random (diameter 4.3) and mmr:1.0 (4.6) are worst.
   mmr:1.0 (diverse in appearance) fails; bridge (spread along the trajectory) works.
 
+### 20-sequence result (bottle, S=72, k=3, GPU) - pose collapses under every sparse graph
+
+n=19 sequences with pose GT. Paired sign-flip permutation tests.
+
+| Config | Time | KV | AbsRel | RRA@30 | RTA@30 | AUC@30 |
+|---|---|---|---|---|---|---|
+| dense | 141.2 s | 1.000 | 0.0216 | 100.0 | 96.9 | 84.8 |
+| uniform | 24.5 s | 0.073 | 0.0257 | 46.5 | 50.8 | 14.8 |
+| bridge:2 | 24.5 s | 0.068 | 0.0265 | 40.3 | 42.9 | 10.6 |
+| random | 29.2 s | 0.104 | 0.0267 | 62.2 | 62.2 | 19.2 |
+| covisibility | 25.1 s | 0.073 | 0.0268 | 34.7 | 28.7 | 4.6 |
+| bridge:1 | 25.0 s | 0.073 | 0.0268 | 39.0 | 37.1 | 8.1 |
+
+- Dense AUC@30 84.8 matches the VGGT paper range, so the pose metric is validated.
+- Depth: graph choice does not matter (all within 0.001, p > 0.1 vs covisibility); all are ~0.005 worse than dense.
+- Pose: every sparse graph collapses (AUC@30 5-19 vs 85). Covisibility is the *worst*; every
+  alternative beats it on 16-19/19 sequences (p < 0.001). Long-range edges help pose.
+- Hypothesis: VGGT expresses all cameras in frame 0's coordinates, but in a k=3 graph most frames
+  never attend to frame 0. Test: `+anchor` (every frame <-> frame 0, ~2/S extra KV).
+- Earlier 5-sequence claim "bridge:2 beats covisibility on depth" did not hold at n=19 (-0.0003, p=0.55).
+
 ### Novelty after the literature check
 
 Closest prior work that must be cited and discussed:
@@ -56,7 +77,13 @@ connectivity or appearance diversity, is what sparse VGGT needs.
       Note: VGGT uses frame 0 as the world reference, so compare against dense *under the same shuffle*.
 - [ ] Order-free bridge variant (bridges chosen without the frame index). Deferred until the shuffle ablation shows whether order matters.
 - [x] Commit.
-- [ ] Verify the PyTorch3D -> OpenCV camera conversion on real CO3D: dense RRA@30 should be > 0.9.
+- [x] `+anchor` graph suffix (`uniform+anchor`, `bridge:2+anchor`): every frame linked to reference frame 0.
+- [x] Verify the PyTorch3D -> OpenCV camera conversion on real CO3D. Checked on bottle
+      `219_23132_48844` (16 frames): the current conversion (F R^T, F T) is far better than the
+      alternatives (RRA@30 73 vs <= 20), and GT angles from frame 0 are smooth and close the orbit loop.
+      Dense VGGT reaches only RRA@30 73 / AUC@30 10.6 here: one 65 deg symmetry flip plus a steady
+      15-20 deg error. This is VGGT's own error on a rotationally symmetric object, not a metric bug.
+      Use the pose metrics to compare sparse vs dense; do not compare absolute values with the VGGT paper.
 
 ### B. Experiments (server, inside tmux, `python -u`)
 

@@ -7,6 +7,7 @@ import torch
 
 from tests.test_cosa_v2 import TinyVGGT
 from vggt_mps.cosa_baselines import (
+    add_reference_anchor,
     build_bridge_graph,
     build_mmr_graph,
     build_random_graph,
@@ -161,10 +162,23 @@ def test_graph_specs():
     assert normalize_graph_spec("mmr:0.3") == "mmr:0.3"
     with pytest.raises(ValueError):
         parse_graph_spec("uniform:2")
+    assert parse_graph_spec("bridge:2+anchor") == ("bridge", {"n_bridge": 2, "anchor": True})
+    assert normalize_graph_spec("covisibility+anchor") == "cosa+anchor"
+    assert normalize_graph_spec("bridge:2+anchor") == "bridge:2+anchor"
+
+
+def test_reference_anchor_links_every_frame_to_frame_zero():
+    graph = build_uniform_graph(1, 9, 1, True)
+    anchored = add_reference_anchor(graph)
+    assert anchored[0, 0].all() and anchored[0, :, 0].all()
+    assert torch.all(anchored >= graph)
+    assert not graph[0, 0].all()
+    assert graph_statistics(anchored)["components"] == 1
 
 
 @pytest.mark.parametrize(
-    "graph", ["cosa", "random", "temporal", "uniform", "bridge", "mmr", "mmr:1.0"]
+    "graph",
+    ["cosa", "random", "temporal", "uniform", "bridge", "mmr", "mmr:1.0", "cosa+anchor", "uniform+anchor"],
 )
 def test_frame_graph_patch_reports_used_graph_and_is_reversible(graph):
     dense = TinyVGGT().eval()
@@ -175,7 +189,10 @@ def test_frame_graph_patch_reports_used_graph_and_is_reversible(graph):
     make_vggt_frame_graph_sparse(sparse, graph=graph, k_nearest=1)
     assert sparse(images).shape == expected.shape
     stats = last_graph_statistics(sparse)
-    assert stats["graph"] == graph.split(":")[0]
+    assert stats["graph"] == graph.split(":")[0].split("+")[0]
+    assert stats["anchor"] == graph.endswith("+anchor")
+    if stats["anchor"]:
+        assert stats["components"] == 1 and stats["max_degree"] == 4  # frame 0 sees all others
     assert stats["components"] >= 1
     assert stats["frames"] == 5
     assert 1 <= stats["min_degree"] <= stats["max_degree"]

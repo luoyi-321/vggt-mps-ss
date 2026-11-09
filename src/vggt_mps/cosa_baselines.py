@@ -39,6 +39,7 @@ from .cosa_v2 import CoSAV2Config, _CoSAV2Controller, make_vggt_cosa_v2
 GRAPH_TYPES = ("cosa", "random", "temporal", "uniform", "bridge", "mmr")
 DESCRIPTOR_GRAPHS = ("bridge", "mmr")
 DEFAULT_MMR_LAMBDA = 0.5
+ANCHOR_SUFFIX = "+anchor"
 
 # Names used by older ablation scripts and configs.
 GRAPH_ALIASES = {
@@ -57,7 +58,15 @@ def normalize_graph_type(graph_type: str) -> str:
 
 
 def parse_graph_spec(spec: str) -> Tuple[str, Dict[str, Any]]:
-    """Split ``"bridge:2"`` / ``"mmr:0.3"`` into a graph type and its options."""
+    """Split ``"bridge:2"`` / ``"mmr:0.3"`` into a graph type and its options.
+
+    A ``"+anchor"`` suffix (``"uniform+anchor"``, ``"bridge:2+anchor"``) sets
+    ``options["anchor"] = True``: see :func:`add_reference_anchor`.
+    """
+    spec = spec.strip()
+    anchor = spec.endswith(ANCHOR_SUFFIX)
+    if anchor:
+        spec = spec[: -len(ANCHOR_SUFFIX)]
     name, _, value = spec.partition(":")
     graph_type = normalize_graph_type(name.strip())
     options: Dict[str, Any] = {}
@@ -68,15 +77,32 @@ def parse_graph_spec(spec: str) -> Tuple[str, Dict[str, Any]]:
             options["mmr_lambda"] = float(value)
         else:
             raise ValueError(f"graph {graph_type!r} takes no option (got {spec!r})")
+    if anchor:
+        options["anchor"] = True
     return graph_type, options
 
 
 def normalize_graph_spec(spec: str) -> str:
     """Canonical spec string, e.g. ``"covisibility"`` -> ``"cosa"``."""
     graph_type, options = parse_graph_spec(spec)
-    if not options:
-        return graph_type
-    return f"{graph_type}:{next(iter(options.values()))}"
+    anchor = options.pop("anchor", False)
+    if options:
+        graph_type = f"{graph_type}:{next(iter(options.values()))}"
+    return graph_type + (ANCHOR_SUFFIX if anchor else "")
+
+
+def add_reference_anchor(frame_mask: Tensor, reference: int = 0) -> Tensor:
+    """Connect every frame to the reference frame in both directions.
+
+    VGGT predicts all cameras in the coordinate frame of the first input frame,
+    so a sparse graph in which most frames never attend to it can lose global
+    pose consistency.  The anchor adds one dense row and column (about ``2/S``
+    of the KV budget).
+    """
+    graph = frame_mask.clone()
+    graph[..., reference, :] = True
+    graph[..., :, reference] = True
+    return graph
 
 
 def _finalize(neighbours: Tensor, batch_size: int, frame_count: int, symmetric: bool) -> Tensor:
@@ -319,21 +345,31 @@ class _FrameGraphController(_CoSAV2Controller):
         seed: int,
         n_bridge: Optional[int] = None,
         mmr_lambda: float = DEFAULT_MMR_LAMBDA,
+        anchor: bool = False,
     ):
         super().__init__(aggregator, config)
         self.graph_type = graph_type
         self.seed = seed
         self.n_bridge = n_bridge
         self.mmr_lambda = mmr_lambda
+        self.anchor = anchor
 
     def build_graph(self, descriptors: Tensor) -> Tensor:
         k, symmetric = self.config.k_nearest, self.config.symmetric
+        if self.graph_type == "cosa":
+            return super().build_graph(descriptors)
         if self.graph_type == "bridge":
             return build_bridge_graph(descriptors, k, symmetric, n_bridge=self.n_bridge)
         return build_mmr_graph(descriptors, k, symmetric, mmr_lambda=self.mmr_lambda)
 
     def capture_descriptors(self, module, inputs, output) -> None:
-        if self.graph_type in DESCRIPTOR_GRAPHS:
+        self._capture_graph(module, inputs, output)
+        if self.anchor:
+            self.frame_mask = add_reference_anchor(self.frame_mask)
+            self.last_frame_mask = self.frame_mask.detach()
+
+    def _capture_graph(self, module, inputs, output) -> None:
+        if self.graph_type == "cosa" or self.graph_type in DESCRIPTOR_GRAPHS:
             super().capture_descriptors(module, inputs, output)
             return
         if isinstance(output, dict):
@@ -361,11 +397,13 @@ def make_vggt_frame_graph_sparse(
     seed: int = 0,
     n_bridge: Optional[int] = None,
     mmr_lambda: Optional[float] = None,
+    anchor: Optional[bool] = None,
 ) -> nn.Module:
     """Install CoSA V2 block-sparse global attention with a chosen frame graph.
 
     ``graph`` may carry an inline option (``"bridge:2"``, ``"mmr:0.3"``);
-    explicit ``n_bridge`` / ``mmr_lambda`` arguments take precedence.
+    explicit ``n_bridge`` / ``mmr_lambda`` arguments take precedence.  A
+    ``"+anchor"`` suffix or ``anchor=True`` links every frame to frame 0.
     ``graph="cosa"`` is identical to :func:`make_vggt_cosa_v2`.  Remove with
     :func:`vggt_mps.cosa_v2.remove_vggt_cosa_v2`.
     """
@@ -374,7 +412,9 @@ def make_vggt_frame_graph_sparse(
         options["n_bridge"] = n_bridge
     if mmr_lambda is not None:
         options["mmr_lambda"] = mmr_lambda
-    if graph == "cosa":
+    if anchor is not None:
+        options["anchor"] = anchor
+    if graph == "cosa" and not options.get("anchor"):
         return make_vggt_cosa_v2(vggt_model, k_nearest=k_nearest, symmetric=symmetric)
     if getattr(vggt_model, "_cosa_v2_controller", None) is not None:
         return vggt_model
@@ -405,12 +445,14 @@ def last_graph_statistics(vggt_model: nn.Module) -> Optional[Dict[str, float]]:
         stats["n_bridge"] = controller.n_bridge
     elif stats["graph"] == "mmr":
         stats["mmr_lambda"] = controller.mmr_lambda
+    stats["anchor"] = bool(getattr(controller, "anchor", False))
     stats["descriptor_source"] = controller.descriptor_source
     return stats
 
 
 __all__ = [
     "GRAPH_TYPES",
+    "add_reference_anchor",
     "build_bridge_graph",
     "build_mmr_graph",
     "build_random_graph",
