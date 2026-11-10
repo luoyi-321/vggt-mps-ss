@@ -46,7 +46,18 @@ n=19 sequences with pose GT. Paired sign-flip permutation tests.
   Paired vs no anchor (n=19): AUC@30 +60.9 (uniform), +63.5 (bridge:2), +58.5 (covisibility), all 19/19,
   p < 0.001; depth unchanged (p > 0.7). uniform+anchor vs random (similar KV ~0.10): AUC@30 +53.9, 20/20.
   uniform+anchor reaches RRA@30 97.3 / RTA@30 90.7 / AUC@30 72.3 (dense 99.0 / 94.3 / 81.2) at 5.1x speed.
-  Next control: `+anchor@mid` (same KV, hub at frame S/2) to tell reference-frame from hub/connectivity.
+- **Hub-position control (20 seq):** same KV, hub at frame S/2 instead of reference frame 0.
+
+  | Graph (uniform base) | RRA@30 | RTA@30 | AUC@30 |
+  |---|---|---|---|
+  | no hub | 46.5 | 50.8 | 14.8 |
+  | hub @ mid frame | 86.5 | 79.9 | 45.0 |
+  | hub @ reference frame 0 | 97.3 | 90.7 | 72.3 |
+  | dense | 99.0 | 94.3 | 81.2 |
+
+  @0 vs @mid: AUC@30 +27.3 (uniform, 20/20) and +27.8 (bridge:2, 19/20), p < 0.001; depth unchanged.
+  **Both effects are real:** a hub (2-hop connectivity) gives ~+30 AUC@30, and placing it on VGGT's
+  reference frame gives another ~+27. Candidate main contribution: reference-anchored sparse attention.
 - Earlier 5-sequence claim "bridge:2 beats covisibility on depth" did not hold at n=19 (-0.0003, p=0.55).
 
 ### Novelty after the literature check
@@ -92,6 +103,13 @@ connectivity or appearance diversity, is what sparse VGGT needs.
       Use the pose metrics to compare sparse vs dense; do not compare absolute values with the VGGT paper.
 
 ### B. Experiments (server, inside tmux, `python -u`)
+
+Next, in order (all with `+anchor` variants):
+1. Shuffle control (`--shuffle-frames 0`): frame 0 becomes a random frame of the orbit; if `+anchor`
+   still wins, the effect is "reference frame", not "first frame in time".
+2. Other CO3D categories (generalisation beyond the symmetric bottle).
+3. Close the remaining gap (AUC@30 72 vs 81): k=5, or reference + mid hubs.
+
 
 1. GPU timing rerun of covisibility / uniform / bridge:1 / bridge:2 (last run fell back to CPU).
 2. Scale up: bottle `--max-sequences 20`, graphs `covisibility,uniform,bridge:2,random`, k=3 and k=5.
