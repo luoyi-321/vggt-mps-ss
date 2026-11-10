@@ -41,8 +41,8 @@ n=19 sequences with pose GT. Paired sign-flip permutation tests.
   alternative beats it on 16-19/19 sequences (p < 0.001). Long-range edges help pose.
 - Hypothesis: VGGT expresses all cameras in frame 0's coordinates, but in a k=3 graph most frames
   never attend to frame 0. Test: `+anchor` (every frame <-> frame 0, ~2/S extra KV).
-- **Anchor result (20 seq, runs=1):** AUC@30 vs dense: uniform+anchor -8.9 (~76), bridge:2+anchor -10.4,
-  covisibility+anchor -20.9, random -63.0. Depth also improves slightly (uniform+anchor AbsRel 0.0255).
+- **Anchor result (20 seq, runs=1):** AUC@30 vs dense: uniform+anchor -8.9, bridge:2+anchor -10.4,
+  covisibility+anchor -20.9, random -63.0.
   Paired vs no anchor (n=19): AUC@30 +60.9 (uniform), +63.5 (bridge:2), +58.5 (covisibility), all 19/19,
   p < 0.001; depth unchanged (p > 0.7). uniform+anchor vs random (similar KV ~0.10): AUC@30 +53.9, 20/20.
   uniform+anchor reaches RRA@30 97.3 / RTA@30 90.7 / AUC@30 72.3 (dense 99.0 / 94.3 / 81.2) at 5.1x speed.
