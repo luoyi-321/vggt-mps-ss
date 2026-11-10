@@ -41,6 +41,9 @@ n=19 sequences with pose GT. Paired sign-flip permutation tests.
   alternative beats it on 16-19/19 sequences (p < 0.001). Long-range edges help pose.
 - Hypothesis: VGGT expresses all cameras in frame 0's coordinates, but in a k=3 graph most frames
   never attend to frame 0. Test: `+anchor` (every frame <-> frame 0, ~2/S extra KV).
+- **Anchor result (20 seq, runs=1):** AUC@30 vs dense: uniform+anchor -8.9 (~76), bridge:2+anchor -10.4,
+  covisibility+anchor -20.9, random -63.0. Depth also improves slightly (uniform+anchor AbsRel 0.0255).
+  Next control: `+anchor@mid` (same KV, hub at frame S/2) to tell reference-frame from hub/connectivity.
 - Earlier 5-sequence claim "bridge:2 beats covisibility on depth" did not hold at n=19 (-0.0003, p=0.55).
 
 ### Novelty after the literature check

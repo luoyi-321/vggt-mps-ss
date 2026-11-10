@@ -61,12 +61,22 @@ def parse_graph_spec(spec: str) -> Tuple[str, Dict[str, Any]]:
     """Split ``"bridge:2"`` / ``"mmr:0.3"`` into a graph type and its options.
 
     A ``"+anchor"`` suffix (``"uniform+anchor"``, ``"bridge:2+anchor"``) sets
-    ``options["anchor"] = True``: see :func:`add_reference_anchor`.
+    ``options["anchor"] = True``: see :func:`add_reference_anchor`.  The hub
+    frame defaults to 0 (VGGT's reference); ``"+anchor@mid"`` or
+    ``"+anchor@<index>"`` also sets ``options["anchor_frame"]`` (a control).
     """
     spec = spec.strip()
-    anchor = spec.endswith(ANCHOR_SUFFIX)
+    base, sep, anchor_spec = spec.partition(ANCHOR_SUFFIX)
+    anchor = bool(sep)
+    anchor_frame: Any = None
     if anchor:
-        spec = spec[: -len(ANCHOR_SUFFIX)]
+        if anchor_spec.startswith("@"):
+            anchor_frame = anchor_spec[1:]
+            if anchor_frame != "mid":
+                anchor_frame = int(anchor_frame)
+        elif anchor_spec:
+            raise ValueError(f"bad anchor suffix in {spec!r}; use +anchor or +anchor@<mid|index>")
+        spec = base
     name, _, value = spec.partition(":")
     graph_type = normalize_graph_type(name.strip())
     options: Dict[str, Any] = {}
@@ -79,6 +89,8 @@ def parse_graph_spec(spec: str) -> Tuple[str, Dict[str, Any]]:
             raise ValueError(f"graph {graph_type!r} takes no option (got {spec!r})")
     if anchor:
         options["anchor"] = True
+        if anchor_frame is not None:
+            options["anchor_frame"] = anchor_frame
     return graph_type, options
 
 
@@ -86,9 +98,21 @@ def normalize_graph_spec(spec: str) -> str:
     """Canonical spec string, e.g. ``"covisibility"`` -> ``"cosa"``."""
     graph_type, options = parse_graph_spec(spec)
     anchor = options.pop("anchor", False)
+    anchor_frame = options.pop("anchor_frame", None)
     if options:
         graph_type = f"{graph_type}:{next(iter(options.values()))}"
-    return graph_type + (ANCHOR_SUFFIX if anchor else "")
+    if anchor:
+        graph_type += ANCHOR_SUFFIX + ("" if anchor_frame is None else f"@{anchor_frame}")
+    return graph_type
+
+
+def resolve_anchor_frame(anchor_frame: Any, frame_count: int) -> int:
+    """Hub index for ``anchor_frame`` (None -> 0, ``"mid"`` -> ``S // 2``)."""
+    if anchor_frame is None:
+        return 0
+    if anchor_frame == "mid":
+        return frame_count // 2
+    return int(anchor_frame) % frame_count
 
 
 def add_reference_anchor(frame_mask: Tensor, reference: int = 0) -> Tensor:
@@ -346,6 +370,7 @@ class _FrameGraphController(_CoSAV2Controller):
         n_bridge: Optional[int] = None,
         mmr_lambda: float = DEFAULT_MMR_LAMBDA,
         anchor: bool = False,
+        anchor_frame: Any = None,
     ):
         super().__init__(aggregator, config)
         self.graph_type = graph_type
@@ -353,6 +378,7 @@ class _FrameGraphController(_CoSAV2Controller):
         self.n_bridge = n_bridge
         self.mmr_lambda = mmr_lambda
         self.anchor = anchor
+        self.anchor_frame = anchor_frame
 
     def build_graph(self, descriptors: Tensor) -> Tensor:
         k, symmetric = self.config.k_nearest, self.config.symmetric
@@ -365,7 +391,8 @@ class _FrameGraphController(_CoSAV2Controller):
     def capture_descriptors(self, module, inputs, output) -> None:
         self._capture_graph(module, inputs, output)
         if self.anchor:
-            self.frame_mask = add_reference_anchor(self.frame_mask)
+            reference = resolve_anchor_frame(self.anchor_frame, self.frame_mask.shape[-1])
+            self.frame_mask = add_reference_anchor(self.frame_mask, reference)
             self.last_frame_mask = self.frame_mask.detach()
 
     def _capture_graph(self, module, inputs, output) -> None:
@@ -446,6 +473,8 @@ def last_graph_statistics(vggt_model: nn.Module) -> Optional[Dict[str, float]]:
     elif stats["graph"] == "mmr":
         stats["mmr_lambda"] = controller.mmr_lambda
     stats["anchor"] = bool(getattr(controller, "anchor", False))
+    if stats["anchor"]:
+        stats["anchor_frame"] = resolve_anchor_frame(controller.anchor_frame, stats["frames"])
     stats["descriptor_source"] = controller.descriptor_source
     return stats
 

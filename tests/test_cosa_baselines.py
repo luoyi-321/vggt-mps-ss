@@ -165,6 +165,10 @@ def test_graph_specs():
     assert parse_graph_spec("bridge:2+anchor") == ("bridge", {"n_bridge": 2, "anchor": True})
     assert normalize_graph_spec("covisibility+anchor") == "cosa+anchor"
     assert normalize_graph_spec("bridge:2+anchor") == "bridge:2+anchor"
+    assert parse_graph_spec("uniform+anchor@mid") == ("uniform", {"anchor": True, "anchor_frame": "mid"})
+    assert normalize_graph_spec("bridge:2+anchor@5") == "bridge:2+anchor@5"
+    with pytest.raises(ValueError):
+        parse_graph_spec("uniform+anchorx")
 
 
 def test_reference_anchor_links_every_frame_to_frame_zero():
@@ -178,7 +182,10 @@ def test_reference_anchor_links_every_frame_to_frame_zero():
 
 @pytest.mark.parametrize(
     "graph",
-    ["cosa", "random", "temporal", "uniform", "bridge", "mmr", "mmr:1.0", "cosa+anchor", "uniform+anchor"],
+    [
+        "cosa", "random", "temporal", "uniform", "bridge", "mmr", "mmr:1.0",
+        "cosa+anchor", "uniform+anchor", "uniform+anchor@mid",
+    ],
 )
 def test_frame_graph_patch_reports_used_graph_and_is_reversible(graph):
     dense = TinyVGGT().eval()
@@ -190,9 +197,10 @@ def test_frame_graph_patch_reports_used_graph_and_is_reversible(graph):
     assert sparse(images).shape == expected.shape
     stats = last_graph_statistics(sparse)
     assert stats["graph"] == graph.split(":")[0].split("+")[0]
-    assert stats["anchor"] == graph.endswith("+anchor")
+    assert stats["anchor"] == ("+anchor" in graph)
     if stats["anchor"]:
-        assert stats["components"] == 1 and stats["max_degree"] == 4  # frame 0 sees all others
+        assert stats["components"] == 1 and stats["max_degree"] == 4  # the hub sees all others
+        assert stats["anchor_frame"] == (2 if graph.endswith("@mid") else 0)
     assert stats["components"] >= 1
     assert stats["frames"] == 5
     assert 1 <= stats["min_degree"] <= stats["max_degree"]
