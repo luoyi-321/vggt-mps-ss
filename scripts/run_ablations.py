@@ -278,7 +278,8 @@ def evaluate_co3d(
 # CoSA V2 graph sweeps (one model load, graph swapped in place)
 # ═══════════════════════════════════════════════════════════════
 
-TOPOLOGY_KEYS = ("components", "diameter", "algebraic_connectivity", "mean_index_distance")
+TOPOLOGY_KEYS = ("components", "diameter", "algebraic_connectivity", "mean_index_distance",
+                 "ref_reach", "ref_hops")
 POSE_KEYS = ("rra15", "rta15", "rra30", "rta30", "auc30", "rot_err_mean", "trans_err_mean")
 
 

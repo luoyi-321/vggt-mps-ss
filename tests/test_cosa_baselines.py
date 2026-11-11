@@ -171,6 +171,24 @@ def test_graph_specs():
         parse_graph_spec("uniform+anchorx")
 
 
+def test_reference_hops_measure_distance_to_frame_zero():
+    path = torch.zeros(1, 5, 5, dtype=torch.bool)
+    for i in range(4):
+        path[0, i, i + 1] = True
+    stats = graph_connectivity(path)
+    assert stats["ref_reach"] == 1.0
+    assert stats["ref_hops"] == pytest.approx((1 + 2 + 3 + 4) / 4)
+
+    split = path.clone()
+    split[0, 1, 2] = False  # frames 2-4 lose their route to frame 0
+    stats = graph_connectivity(split)
+    assert stats["ref_reach"] == pytest.approx(1 / 4)
+    assert stats["ref_hops"] == 1.0
+
+    anchored = graph_connectivity(add_reference_anchor(split))
+    assert anchored["ref_reach"] == 1.0 and anchored["ref_hops"] == 1.0
+
+
 def test_reference_anchor_links_every_frame_to_frame_zero():
     graph = build_uniform_graph(1, 9, 1, True)
     anchored = add_reference_anchor(graph)

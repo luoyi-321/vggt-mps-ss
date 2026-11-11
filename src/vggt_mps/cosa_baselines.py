@@ -286,6 +286,9 @@ def graph_connectivity(frame_mask: Tensor) -> Dict[str, float]:
         normalized Laplacian (spectral gap; 0 iff disconnected).
         ``mean_index_distance``: mean ``|i - j| / S`` over edges, i.e. how far
         apart in the sequence linked frames are.
+        ``ref_reach``: fraction of the other frames connected to frame 0
+        (VGGT's reference frame).
+        ``ref_hops``: mean shortest-path hops from those frames to frame 0.
     """
     if frame_mask.ndim == 2:
         frame_mask = frame_mask.unsqueeze(0)
@@ -296,7 +299,7 @@ def graph_connectivity(frame_mask: Tensor) -> Dict[str, float]:
     distance = (index[None, :] - index[:, None]).abs() / max(frame_count, 1)
 
     totals = {"components": 0.0, "diameter": 0.0, "algebraic_connectivity": 0.0,
-              "mean_index_distance": 0.0}
+              "mean_index_distance": 0.0, "ref_reach": 0.0, "ref_hops": 0.0}
     for graph in mask:
         adjacency = (graph | graph.T) & ~eye
         step = (adjacency | eye).float()
@@ -307,6 +310,18 @@ def graph_connectivity(frame_mask: Tensor) -> Dict[str, float]:
                 break
             reach, hops = expanded, hops + 1
         components = len({tuple(row.nonzero().flatten().tolist()) for row in reach})
+
+        # Breadth-first hop counts from the reference frame 0.
+        ref_distance = torch.full((frame_count,), -1, dtype=torch.long)
+        frontier = torch.zeros(frame_count, dtype=torch.bool)
+        frontier[0] = True
+        ref_distance[0], level = 0, 0
+        while frontier.any():
+            level += 1
+            frontier = adjacency[frontier].any(0) & (ref_distance < 0)
+            ref_distance[frontier] = level
+        others = ref_distance[1:]
+        reached = others[others > 0]
 
         degree = adjacency.sum(-1).double()
         inv_sqrt = torch.where(degree > 0, degree.rsqrt(), torch.zeros_like(degree))
@@ -323,6 +338,8 @@ def graph_connectivity(frame_mask: Tensor) -> Dict[str, float]:
         totals["mean_index_distance"] += (
             float((distance * adjacency).sum() / edges) if edges else 0.0
         )
+        totals["ref_reach"] += reached.numel() / max(frame_count - 1, 1)
+        totals["ref_hops"] += float(reached.double().mean()) if reached.numel() else 0.0
     return {key: value / mask.shape[0] for key, value in totals.items()}
 
 
