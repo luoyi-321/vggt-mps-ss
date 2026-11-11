@@ -74,6 +74,21 @@ n=19 sequences with pose GT. Paired sign-flip permutation tests.
   VGGT's coordinate frame, not the first frame in time. The gap to dense grows (-18.9 vs -8.9 ordered):
   the index-based base graph helps only when the input is ordered. Next: order-free base
   (`covisibility+anchor`) under shuffle.
+- **Base graph under shuffle (20 seq, all with anchor @0, KV 0.096-0.100):**
+
+  | Graph (shuffled) | AbsRel | RRA@30 | RTA@30 | AUC@30 |
+  |---|---|---|---|---|
+  | covisibility+anchor (k similar) | 0.0296 | 90.5 | 86.7 | 56.1 |
+  | uniform+anchor (k spread) | **0.0240** | 93.9 | 87.7 | 63.1 |
+  | bridge:2+anchor (1 similar + 2 spread) | 0.0252 | **95.7** | **89.3** | **67.9** |
+  | dense | 0.0216 | 98.8 | 94.6 | 82.0 |
+
+  covisibility+anchor vs uniform+anchor: AbsRel +0.0056 (1/20), AUC@30 -7.1 (4/20), both p < 0.001.
+  bridge:2+anchor vs uniform+anchor: AUC@30 +4.8 (13/20, p = 0.001), AbsRel +0.0012 (5/20, p = 0.014).
+  **Choosing all neighbours by appearance similarity is harmful even when it is the only order-free
+  rule.** One similar neighbour plus spread neighbours gives the best pose; all-spread gives the best depth.
+  Consequence for the paper: "covisibility top-k" can no longer be the core of the method; the
+  contribution is the reference anchor plus diverse (non-redundant) neighbours.
 - Earlier 5-sequence claim "bridge:2 beats covisibility on depth" did not hold at n=19 (-0.0003, p=0.55).
 
 ### Novelty after the literature check
