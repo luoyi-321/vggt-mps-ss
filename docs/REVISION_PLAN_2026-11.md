@@ -58,6 +58,22 @@ n=19 sequences with pose GT. Paired sign-flip permutation tests.
   @0 vs @mid: AUC@30 +27.3 (uniform, 20/20) and +27.8 (bridge:2, 19/20), p < 0.001; depth unchanged.
   **Both effects are real:** a hub (2-hop connectivity) gives ~+30 AUC@30, and placing it on VGGT's
   reference frame gives another ~+27. Candidate main contribution: reference-anchored sparse attention.
+- **Shuffle control (20 seq, `--shuffle-frames 0`, verified: per-sequence uniform AbsRel differs from the
+  unshuffled run on 20/20).** Frame 0 is now a random frame of the orbit and the index-based graphs lose
+  temporal locality.
+
+  | Graph (shuffled) | AbsRel | RRA@30 | RTA@30 | AUC@30 |
+  |---|---|---|---|---|
+  | uniform | 0.0257 | 37.7 | 40.3 | 10.6 |
+  | uniform+anchor@mid | 0.0258 | 85.2 | 79.7 | 48.5 |
+  | uniform+anchor (@0) | 0.0240 | 93.9 | 87.7 | 63.1 |
+  | dense | 0.0216 | 98.8 | 94.6 | 82.0 |
+
+  anchor vs no anchor: AUC@30 +52.5 (20/20, p < 0.001), AbsRel -0.0017 (13/20, p = 0.013).
+  @0 vs @mid: AUC@30 +14.6 (17/20, p < 0.001). The reference-frame effect survives shuffling, so it is
+  VGGT's coordinate frame, not the first frame in time. The gap to dense grows (-18.9 vs -8.9 ordered):
+  the index-based base graph helps only when the input is ordered. Next: order-free base
+  (`covisibility+anchor`) under shuffle.
 - Earlier 5-sequence claim "bridge:2 beats covisibility on depth" did not hold at n=19 (-0.0003, p=0.55).
 
 ### Novelty after the literature check
@@ -105,8 +121,8 @@ connectivity or appearance diversity, is what sparse VGGT needs.
 ### B. Experiments (server, inside tmux, `python -u`)
 
 Next, in order (all with `+anchor` variants):
-1. Shuffle control (`--shuffle-frames 0`): frame 0 becomes a random frame of the orbit; if `+anchor`
-   still wins, the effect is "reference frame", not "first frame in time".
+1. [x] Shuffle control: done, the reference-frame effect holds (see section 1).
+   Follow-up: `covisibility+anchor` / `bridge:2+anchor` under the same shuffle (order-free base graph).
 2. Other CO3D categories (generalisation beyond the symmetric bottle).
 3. Close the remaining gap (AUC@30 72 vs 81): k=5, or reference + mid hubs.
 
