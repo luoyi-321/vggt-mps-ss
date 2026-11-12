@@ -58,6 +58,11 @@ n=19 sequences with pose GT. Paired sign-flip permutation tests.
   @0 vs @mid: AUC@30 +27.3 (uniform, 20/20) and +27.8 (bridge:2, 19/20), p < 0.001; depth unchanged.
   **Both effects are real:** a hub (2-hop connectivity) gives ~+30 AUC@30, and placing it on VGGT's
   reference frame gives another ~+27. Candidate main contribution: reference-anchored sparse attention.
+- **Shuffle control (`--shuffle-frames 0`, 20 seq):** frame 0 and the @mid hub are now both random orbit
+  frames, so @0 vs @mid isolates the reference role. dense 82.0 / uniform 10.6 / uniform+anchor@mid 48.5 /
+  uniform+anchor 63.1 AUC@30. @0 vs @mid: +14.6 (17/20, p < 0.001). Anchor vs none: +52.5 (20/20) and
+  AbsRel -0.0017 (p = 0.013). The reference effect holds without temporal order; the ordered +27 also
+  included hub placement (S/2 is the far side of the orbit), so +15 is the cleaner estimate.
 - **Shuffle control (20 seq, `--shuffle-frames 0`, verified: per-sequence uniform AbsRel differs from the
   unshuffled run on 20/20).** Frame 0 is now a random frame of the orbit and the index-based graphs lose
   temporal locality.
