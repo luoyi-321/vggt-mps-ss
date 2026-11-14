@@ -49,3 +49,12 @@ def test_conventions_recover_world_to_camera(tmp_path, stored_c2w):
     assert rps.load_extrinsics(tmp_path / "s", ["missing.jpg"], right) is None
     with pytest.raises(ValueError):
         rps.load_extrinsics(tmp_path / "s", names, "bad")
+
+
+def test_ned_convention_maps_camera_axes(tmp_path):
+    cams = _orbit_cameras(4)
+    # Store camera-to-world poses whose camera axes are NED (x fwd, y right, z down).
+    ned_w2c = np.stack([np.hstack([rps.NED_TO_CV.T @ c[:, :3], (rps.NED_TO_CV.T @ c[:, 3])[:, None]]) for c in cams])
+    _make_sequence(tmp_path / "s", ned_w2c, as_c2w=True)
+    names = [f"frame_{i:04d}.jpg" for i in range(4)]
+    np.testing.assert_allclose(rps.load_extrinsics(tmp_path / "s", names, "c2w_ned"), cams, atol=1e-12)

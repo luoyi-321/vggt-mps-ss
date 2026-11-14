@@ -6,8 +6,8 @@ Each sequence is a folder with ``images/`` and ``poses.json`` (a list of
 CO3D-style GT depth, so only pose metrics (RRA/RTA@15/30, AUC@30) are reported.
 
 The pose file's convention (world-to-camera or camera-to-world, OpenCV or
-OpenGL axes) is not documented, so ``--pose-convention auto`` runs dense VGGT on
-the first sequence, scores all four readings and keeps the best one for the whole
+OpenGL or NED axes) is not documented, so ``--pose-convention auto`` runs dense VGGT on
+the first sequence, scores every reading and keeps the best one for the whole
 dataset.  The scores are stored in the JSON so the choice can be checked.
 
 Output has the same ``sequences -> configurations`` layout as
@@ -37,8 +37,12 @@ for extra in (PROJECT_ROOT / "src", PROJECT_ROOT / "scripts", PROJECT_ROOT / "re
     if str(extra) not in sys.path:
         sys.path.insert(0, str(extra))
 
-CONVENTIONS = ("w2c", "c2w", "w2c_gl", "c2w_gl")
+CONVENTIONS = ("w2c", "c2w", "w2c_gl", "c2w_gl", "w2c_ned", "c2w_ned")
 GL_FLIP = np.diag([1.0, -1.0, -1.0])
+# TartanAir NED camera axes (x forward, y right, z down) -> OpenCV (x right, y down, z forward).
+NED_TO_CV = np.array([[0.0, 1.0, 0.0], [0.0, 0.0, 1.0], [1.0, 0.0, 0.0]])
+CAMERA_AXES = {"": np.eye(3), "_gl": GL_FLIP, "_ned": NED_TO_CV}
+MIN_DENSE_AUC30 = 0.3
 
 
 def find_sequences(dataset_dir: Path) -> List[Path]:
@@ -75,8 +79,8 @@ def load_extrinsics(sequence_dir: Path, image_names: List[str], convention: str)
         translation = np.asarray(entry["t"], dtype=np.float64).reshape(3)
         if convention.startswith("c2w"):
             rotation, translation = rotation.T, -rotation.T @ translation
-        if convention.endswith("_gl"):
-            rotation, translation = GL_FLIP @ rotation, GL_FLIP @ translation
+        axes = CAMERA_AXES[convention[3:]]
+        rotation, translation = axes @ rotation, axes @ translation
         out.append(np.hstack([rotation, translation[:, None]]))
     return np.stack(out)
 
@@ -95,6 +99,11 @@ def choose_convention(model, sequence_dir: Path, max_images: int) -> Dict[str, A
         metrics = compute_pose_metrics(m.raw_pose_enc, gt) if gt is not None else {}
         scores[convention] = {k: metrics.get(k, -1.0) for k in ("rra30", "rta30", "auc30")}
     best = max(scores, key=lambda c: scores[c]["auc30"])
+    if scores[best]["auc30"] < MIN_DENSE_AUC30:
+        raise SystemExit(
+            f"❌ Dense VGGT reaches only AUC30 {100 * scores[best]['auc30']:.1f} under every pose "
+            f"convention on {sequence_dir}; poses.json is in an unknown format. Not running."
+        )
     for convention, s in scores.items():
         mark = "  <- chosen" if convention == best else ""
         print(f"  {convention:7s} RRA30 {100 * s['rra30']:5.1f} RTA30 {100 * s['rta30']:5.1f} "
