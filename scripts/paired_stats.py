@@ -85,7 +85,7 @@ def summary_table(runs) -> List[str]:
         def mean(key, scale=1.0):
             values = list(metric_column(runs, config, key).values())
             return scale * float(np.mean(values)) if values else float("nan")
-        n = len(metric_column(runs, config, "gt_abs_rel"))
+        n = max(len(metric_column(runs, config, k)) for k in ("gt_abs_rel", "auc30", "time_ms"))
         lines.append(
             f"{config:24s} {n:3d} {mean('time_ms', 1e-3):7.1f} {mean('kv_fraction'):6.3f} "
             f"{mean('gt_abs_rel'):8.4f} {mean('rra30', 100):6.1f} {mean('rta30', 100):6.1f} "

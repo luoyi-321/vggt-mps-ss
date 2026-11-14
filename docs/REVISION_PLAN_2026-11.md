@@ -96,6 +96,22 @@ n=19 sequences with pose GT. Paired sign-flip permutation tests.
   contribution is the reference anchor plus diverse (non-redundant) neighbours.
 - Earlier 5-sequence claim "bridge:2 beats covisibility on depth" did not hold at n=19 (-0.0003, p=0.55).
 
+### Scene datasets (pose only, k=3, 48 frames; RE10K 24 frames)
+
+AUC@30 (paired permutation tests, all p <= 0.004 except where noted):
+
+| Dataset (n) | dense | uniform | uniform+anchor@mid | **uniform+anchor** | covisibility | covisibility+anchor | random |
+|---|---|---|---|---|---|---|---|
+| TUM (9) | 90.8 | 10.4 | 25.3 | **62.9** | 6.0 | 44.3 | 15.2 |
+| 7-Scenes (20) | 82.1 | 17.0 | 42.2 | **67.7** | 6.4 | 56.4 | 17.8 |
+| RE10K (20) | 72.2 | 49.4 | 56.9 | **66.2** | 24.1 | 57.2 | 39.3 |
+| CO3D bottle (20, S=72) | 81.2 | 14.8 | 45.0 | **72.3** | 4.6 | 60.3 | 18.4 |
+
+- Anchor @0 beats @mid on every dataset: TUM 9/9, 7-Scenes 20/20, RE10K 15/20 (p = 0.001), bottle 20/20.
+- Pose conventions (dense AUC@30, chosen vs best alternative): TUM w2c 94.4 vs 1.3, 7-Scenes w2c 88.9 vs 3.1,
+  RE10K w2c 86.8 vs 61.2. TartanAir first run used a wrong reading (all <= 1.1, NED axes); rerun with NED support.
+- Speed: 3.4x at S=48 (41.8 s -> 12.4 s); 1.7x at S=24 (RE10K). Gap to dense is largest on TUM (-28).
+
 ### Novelty after the literature check
 
 Closest prior work that must be cited and discussed:
