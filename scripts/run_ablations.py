@@ -288,6 +288,27 @@ def _sparse_impl() -> str:
     return os.environ.get("VGGT_SPARSE_IMPL", "cosa_v2")
 
 
+def _dump_cameras(path: Path, model, pose_enc, gt_extrinsics, graph: Optional[str]) -> None:
+    """Save predicted/GT world-to-camera ``[S, 3, 4]`` and the ``[S, S]`` frame mask."""
+    if pose_enc is None:
+        return
+    import torch
+    from vggt.utils.pose_enc import pose_encoding_to_extri_intri
+
+    pred, _ = pose_encoding_to_extri_intri(torch.from_numpy(pose_enc).float(), build_intrinsics=False)
+    arrays = {"pred": pred[0].double().numpy(), "graph": np.array(graph or "dense")}
+    if gt_extrinsics is not None:
+        arrays["gt"] = np.asarray(gt_extrinsics, dtype=np.float64)
+    controller = getattr(model, "_cosa_v2_controller", None)
+    mask = getattr(controller, "last_frame_mask", None) if graph is not None else None
+    if mask is not None:
+        mask = mask.bool().cpu().numpy()
+        arrays["frame_mask"] = mask[0] if mask.ndim == 3 else mask
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    np.savez_compressed(path, **arrays)
+
+
 def _run_graph_config(
     model,
     image_dir: Path,
@@ -297,11 +318,14 @@ def _run_graph_config(
     n_runs: int,
     gt_depths: Optional[List[Optional[np.ndarray]]] = None,
     gt_extrinsics: Optional[np.ndarray] = None,
+    dump_path: Optional[Path] = None,
 ) -> Dict[str, Any]:
     """Time and score one frame-graph configuration on an already-loaded model.
 
     graph=None runs dense attention.  For graph="random" every run draws a
     different graph (seed = run index), so the spread covers graph variance.
+    With ``dump_path`` the last run's per-frame cameras, the GT cameras and the
+    frame mask are saved as ``.npz`` for per-pair analysis.
     """
     from evaluate_vggt import evaluate, clear_memory
     from vggt_mps.cosa_baselines import last_graph_statistics, make_vggt_frame_graph_sparse
@@ -325,6 +349,8 @@ def _run_graph_config(
         stats = last_graph_statistics(model) if graph is not None else None
         if stats is not None:
             topology.append(stats)
+        if dump_path is not None and run == n_runs - 1:
+            _dump_cameras(dump_path, model, m.raw_pose_enc, gt_extrinsics, graph)
         clear_memory()
     remove_vggt_cosa_v2(model)
 

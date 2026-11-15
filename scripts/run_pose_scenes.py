@@ -124,6 +124,8 @@ def main() -> None:
     parser.add_argument("--pose-convention", choices=("auto",) + CONVENTIONS, default="auto")
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--allow-cpu", action="store_true")
+    parser.add_argument("--dump-dir", type=Path, default=None,
+                        help="save per-frame cameras and frame masks (.npz) for scripts/pose_error_by_hop.py")
     args = parser.parse_args()
 
     from evaluate_vggt import clear_memory, find_images, get_device, load_model
@@ -182,8 +184,9 @@ def main() -> None:
         result = {"n_images": len(names), "configurations": {}}
         for label, graph in configs:
             print(f"--- {label} ---")
+            dump = args.dump_dir / key / f"{label.replace('/', '_')}.npz" if args.dump_dir else None
             result["configurations"][label] = _run_graph_config(
-                model, image_dir, max_images, graph, args.k, args.runs, None, gt
+                model, image_dir, max_images, graph, args.k, args.runs, None, gt, dump_path=dump
             )
         done[key] = result
         save()
