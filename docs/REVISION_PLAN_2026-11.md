@@ -114,6 +114,26 @@ AUC@30 (paired permutation tests, all p <= 0.004 except where noted):
   RE10K w2c 86.8 vs 61.2, TartanAir w2c_ned 64.0 vs 1.1 (first run lacked NED and was discarded).
 - Speed: 3.4x at S=48 (41.8 s -> 12.4 s); 1.7x at S=24 (RE10K). Gap to dense is largest on TUM (-28).
 
+### Novelty re-check (2026-11-15): reference anchoring is NOT new
+
+- FastVGGT (arXiv 2509.02560, ICLR 2026): first-frame tokens are kept as merge destinations because VGGT's
+  world frame is frame 0; its ablation shows large gains.
+- RegimeVGGT (arXiv 2606.18439): keeps a full-density frame-0 anchor and dense camera/register tokens, and
+  argues pose lives in the cross-frame attention between those tokens and patches.
+- AVGGT (2512.02541) also keeps anchor tokens; Block-Sparse (2509.07120) keeps special tokens dense.
+- BlazeVGGT (arXiv 2610.29454, Oct 2026): training-free *frame-level* K/V sparsification, views picked per
+  layer by greedy DPP over camera-token similarity, all queries kept. Closest to our frame-graph setting.
+
+So `+anchor` must be presented as a known design choice (cite FastVGGT/RegimeVGGT), not as our method.
+What may still be ours (verify against the full papers before claiming):
+1. Depth/pose dissociation: frame-graph sparsity keeps depth (AbsRel +0.005) but collapses pose
+   (AUC@30 81 -> 5-19); depth-only evaluation hides it.
+2. Controlled decomposition across 5 datasets: hub connectivity vs reference role (KV-matched @mid hub,
+   frame shuffle, KV-matched random), with paired tests.
+3. Negative result: appearance covisibility (DINOv2 top-k) is the worst graph for pose on every dataset;
+   coverage along the trajectory matters more.
+Needed for review: compare against FastVGGT and BlazeVGGT (public code) on the same protocol.
+
 ### Novelty after the literature check
 
 Closest prior work that must be cited and discussed:
