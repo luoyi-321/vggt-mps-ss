@@ -111,7 +111,7 @@ AUC@30 (paired permutation tests, all p <= 0.004 except where noted):
 - Anchor @0 beats @mid on every dataset: TUM 9/9, 7-Scenes 20/20, RE10K 15/20 (p = 0.001), TartanAir 17/20, bottle 20/20.
 - TartanAir (rerun with NED support): same ordering, but the largest gap to dense (36.3 vs 69.1).
 - Pose conventions (dense AUC@30, chosen vs best alternative): TUM w2c 94.4 vs 1.3, 7-Scenes w2c 88.9 vs 3.1,
-  RE10K w2c 86.8 vs 61.2. TartanAir first run used a wrong reading (all <= 1.1, NED axes); rerun with NED support.
+  RE10K w2c 86.8 vs 61.2, TartanAir w2c_ned 64.0 vs 1.1 (first run lacked NED and was discarded).
 - Speed: 3.4x at S=48 (41.8 s -> 12.4 s); 1.7x at S=24 (RE10K). Gap to dense is largest on TUM (-28).
 
 ### Novelty after the literature check
