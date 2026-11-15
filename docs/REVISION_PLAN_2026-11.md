@@ -134,6 +134,20 @@ What may still be ours (verify against the full papers before claiming):
    coverage along the trajectory matters more.
 Needed for review: compare against FastVGGT and BlazeVGGT (public code) on the same protocol.
 
+Full-text check (2026-11-15, HTML versions):
+- FastVGGT Table 6 (ScanNet-50, 500 frames): uniform 0.637 CD / 0.722 ATE -> uniform+reference 0.431 / 0.149.
+  It credits the gain to the global reference; there is no hub vs reference test and no shuffle.
+- RegimeVGGT Table 9 (T&T pose, all frames still partly visible): no anchor 0.913, two anchors 0.918,
+  rotating anchor 0.911, frame-0 anchor 0.919 AUC@30, so the anchor is a <1 point effect there. Separately,
+  skipping deep global attention collapses pose (0.916 -> 0.633) while reconstruction "held" (no numbers).
+  There is no frame-level sparsity, no fixed non-first anchor and no shuffle.
+- BlazeVGGT always keeps frame 0 (Algorithm 1 starts from {0}), with no ablation on it and no
+  random/uniform/similarity selection comparison offline. It reports ATE/ARE/RPE only, with no AUC; pose
+  worsens as selection gets stricter (ATE 0.092 -> 0.103) and is worse than VGGT at 2000 frames.
+- Result: claims 1-3 above are not made by these papers. Our anchor effect (+50-60 AUC@30 under frame-graph
+  sparsity) is far larger than RegimeVGGT's (+0.6), because there a frame is never fully cut off.
+  Claim 1 must cite RegimeVGGT's deep-skip observation as related (a layer skip, not frame sparsity).
+
 ### Novelty after the literature check
 
 Closest prior work that must be cited and discussed:
