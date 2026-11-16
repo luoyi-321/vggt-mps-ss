@@ -114,6 +114,28 @@ AUC@30 (paired permutation tests, all p <= 0.004 except where noted):
   RE10K w2c 86.8 vs 61.2, TartanAir w2c_ned 64.0 vs 1.1 (first run lacked NED and was discarded).
 - Speed: 3.4x at S=48 (41.8 s -> 12.4 s); 1.7x at S=24 (RE10K). Gap to dense is largest on TUM (-28).
 
+### Excess pose error by graph hop (2026-11-16, TartanAir n=20, TUM n=9, S=48, k=3)
+
+`scripts/pose_error_by_hop.py`, excess = err(uniform+anchor) - err(dense) per pair, hops from `uniform`.
+
+| | TartanAir | TUM |
+|---|---|---|
+| excess, pairs linked in uniform (1 hop) | +14.4 [10.0, 18.9] | +14.7 [3.9, 29.7] |
+| excess, pairs not linked | +22.0 [17.0, 27.8] | +17.5 [8.2, 30.2] |
+| direct K/V edge minus none | -8.1 deg, p<0.001 | -4.8 deg, p=0.004 |
+| unlinked pairs with short gap (<=9 frames) | +25.2 | +20.3 |
+
+- **`uniform` is disconnected.** Offsets floor(jS/(k+1)) are multiples of S/4, so the graph splits into S/4
+  components of 4 frames (12 at S=48, 18 at S=72). Pairs are either 1 hop or unreachable, so no hop
+  gradient can be measured. Part of the pose collapse of plain `uniform` is this disconnection. The
+  anchor-role claim still stands: `@mid` is connected too and is 15-27 AUC@30 worse than `@0`. `random`
+  (connected with high probability) also collapses. The paper must state the components for every graph.
+- Directly linked pairs already lose ~14 deg. The error is not only propagation over hops, so local
+  geometry matters (by the pre-registered rule, the oracle step is worth trying).
+- Temporally adjacent frames that are not linked are the worst pairs: `uniform` links only far frames.
+- Next (cheap, existing code): temporal, temporal+anchor, random, random+anchor with dumps; random gives
+  a connected base graph with hops 1-4 for the hop analysis.
+
 ### Novelty re-check (2026-11-15): reference anchoring is NOT new
 
 - FastVGGT (arXiv 2509.02560, ICLR 2026): first-frame tokens are kept as merge destinations because VGGT's
