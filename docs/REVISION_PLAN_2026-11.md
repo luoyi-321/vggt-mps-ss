@@ -133,8 +133,24 @@ AUC@30 (paired permutation tests, all p <= 0.004 except where noted):
 - Directly linked pairs already lose ~14 deg. The error is not only propagation over hops, so local
   geometry matters (by the pre-registered rule, the oracle step is worth trying).
 - Temporally adjacent frames that are not linked are the worst pairs: `uniform` links only far frames.
-- Next (cheap, existing code): temporal, temporal+anchor, random, random+anchor with dumps; random gives
-  a connected base graph with hops 1-4 for the hop analysis.
+Follow-up with connected base graphs (same sequences, AUC@30; KV fraction in brackets):
+
+| | TartanAir | TUM |
+|---|---|---|
+| uniform+anchor (0.122) | 36.3 | 62.9 |
+| random+anchor (0.180) | 38.5 (+2.1, 11/20, p=0.20) | 65.6 (+2.8, 7/9, p=0.09) |
+| temporal+anchor (0.141) | 18.5 (-17.8, 3/20, p<0.001) | 46.4 (-16.5, 2/9, p=0.03) |
+| anchor gain on random / temporal | +28.5 / +12.7 | +50.5 / +42.0 |
+| excess per extra hop (random base, gap+rot controlled) | +2.4 deg [1.7, 3.1], 19/20 | +1.1 deg [0.5, 1.7], 8/9 |
+| excess at 1 hop | +16.2 deg | +11.8 deg |
+
+- Once the anchor is present, the disconnected `uniform` base costs little: a connected random graph
+  with 48% more K/V gains only ~2-3 AUC (not significant).
+- Propagation over hops is real but small (+1-2.4 deg per hop); most of the excess is already there at
+  1 hop. Coordinate propagation is not the main remaining cause.
+- Local neighbours hurt: `temporal+anchor` has more K/V than `uniform+anchor` but is 17 AUC worse on both
+  datasets. With covisibility being worst too, long-range spread matters more than local overlap. This
+  lowers the prior for the triplet/co-observation oracle, which tends to pick local clusters.
 
 ### Novelty re-check (2026-11-15): reference anchoring is NOT new
 
