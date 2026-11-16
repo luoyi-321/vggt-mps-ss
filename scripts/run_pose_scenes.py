@@ -129,8 +129,7 @@ def main() -> None:
     args = parser.parse_args()
 
     from evaluate_vggt import clear_memory, find_images, get_device, load_model
-    from run_ablations import _run_graph_config, _write_multi_sequence
-    from vggt_mps.cosa_baselines import normalize_graph_spec
+    from run_ablations import _run_graph_config, _write_multi_sequence, normalize_config_spec
 
     device = get_device()
     if device.type == "cpu" and not args.allow_cpu:
@@ -145,7 +144,7 @@ def main() -> None:
         sys.exit(1)
     max_images = args.num_views if args.num_views > 0 else 10_000
     configs = [("dense", None)] + [
-        (m.strip(), normalize_graph_spec(m.strip())) for m in args.mask_types.split(",") if m.strip()
+        (m.strip(), normalize_config_spec(m.strip())) for m in args.mask_types.split(",") if m.strip()
     ]
 
     previous: Dict[str, Any] = {}

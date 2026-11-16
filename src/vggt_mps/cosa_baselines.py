@@ -36,7 +36,7 @@ from torch import Tensor, nn
 
 from .cosa_v2 import CoSAV2Config, _CoSAV2Controller, make_vggt_cosa_v2
 
-GRAPH_TYPES = ("cosa", "random", "temporal", "uniform", "bridge", "mmr")
+GRAPH_TYPES = ("cosa", "random", "temporal", "uniform", "bridge", "mmr", "blaze")
 DESCRIPTOR_GRAPHS = ("bridge", "mmr")
 DEFAULT_MMR_LAMBDA = 0.5
 ANCHOR_SUFFIX = "+anchor"
@@ -85,6 +85,12 @@ def parse_graph_spec(spec: str) -> Tuple[str, Dict[str, Any]]:
             options["n_bridge"] = int(value)
         elif graph_type == "mmr":
             options["mmr_lambda"] = float(value)
+        elif graph_type == "blaze":
+            # "blaze:0.3" sets the DPP threshold epsilon; "blaze:k6" picks exactly 6 views.
+            if value.startswith("k"):
+                options["max_views"] = int(value[1:])
+            else:
+                options["epsilon"] = float(value)
         else:
             raise ValueError(f"graph {graph_type!r} takes no option (got {spec!r})")
     if anchor:
@@ -99,7 +105,9 @@ def normalize_graph_spec(spec: str) -> str:
     graph_type, options = parse_graph_spec(spec)
     anchor = options.pop("anchor", False)
     anchor_frame = options.pop("anchor_frame", None)
-    if options:
+    if "max_views" in options:
+        graph_type = f"{graph_type}:k{options['max_views']}"
+    elif options:
         graph_type = f"{graph_type}:{next(iter(options.values()))}"
     if anchor:
         graph_type += ANCHOR_SUFFIX + ("" if anchor_frame is None else f"@{anchor_frame}")
@@ -458,6 +466,18 @@ def make_vggt_frame_graph_sparse(
         options["mmr_lambda"] = mmr_lambda
     if anchor is not None:
         options["anchor"] = anchor
+    if graph == "blaze":
+        # BlazeVGGT always keeps a start view; "+anchor@mid" moves it (a control).
+        from .blaze_baseline import DEFAULT_EPSILON, make_vggt_blaze
+
+        if getattr(vggt_model, "_cosa_v2_controller", None) is not None:
+            return vggt_model
+        return make_vggt_blaze(
+            vggt_model,
+            epsilon=options.get("epsilon", 0.0 if "max_views" in options else DEFAULT_EPSILON),
+            max_views=options.get("max_views"),
+            start=options.get("anchor_frame"),
+        )
     if graph == "cosa" and not options.get("anchor"):
         return make_vggt_cosa_v2(vggt_model, k_nearest=k_nearest, symmetric=symmetric)
     if getattr(vggt_model, "_cosa_v2_controller", None) is not None:
@@ -493,6 +513,11 @@ def last_graph_statistics(vggt_model: nn.Module) -> Optional[Dict[str, float]]:
     if stats["anchor"]:
         stats["anchor_frame"] = resolve_anchor_frame(controller.anchor_frame, stats["frames"])
     stats["descriptor_source"] = controller.descriptor_source
+    if stats["graph"] == "blaze":
+        # The selection changes per block; report the mean K/V share over blocks.
+        stats["kv_fraction"] = controller.kv_fraction()
+        stats["blaze_epsilon"] = controller.epsilon
+        stats["blaze_views_per_layer"] = list(controller.layer_view_counts)
     return stats
 
 

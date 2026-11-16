@@ -39,6 +39,10 @@ from PIL import Image
 PROJECT_ROOT = Path(__file__).parent.parent
 sys.path.insert(0, str(PROJECT_ROOT / "repo" / "vggt"))
 sys.path.insert(0, str(PROJECT_ROOT / "src"))
+# FASTVGGT_ROOT=/path/to/FastVGGT swaps in FastVGGT's vggt package (a baseline).
+from vggt_mps.fastvggt_baseline import use_fastvggt_package  # noqa: E402
+
+use_fastvggt_package()
 
 
 @dataclass
@@ -436,7 +440,14 @@ def load_model(
     print(f"Loading model from {model_path}...")
     model = VGGT()
     checkpoint = torch.load(model_path, map_location=device, weights_only=True)
-    model.load_state_dict(checkpoint)
+    from vggt_mps.fastvggt_baseline import check_fastvggt_weights, is_fastvggt_model, prepare_fastvggt
+    if is_fastvggt_model(model):
+        # FastVGGT's VGGT builds no point/track heads by default; those keys are unused here.
+        check_fastvggt_weights(model.load_state_dict(checkpoint, strict=False).missing_keys)
+        prepare_fastvggt(model)
+        print("Using FastVGGT code (token merging off until a fastvggt config is run).")
+    else:
+        model.load_state_dict(checkpoint)
     model = model.to(device)
     model.eval()
 

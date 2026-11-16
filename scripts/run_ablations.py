@@ -288,6 +288,17 @@ def _sparse_impl() -> str:
     return os.environ.get("VGGT_SPARSE_IMPL", "cosa_v2")
 
 
+def normalize_config_spec(spec: str) -> str:
+    """Canonical graph spec, or a FastVGGT spec (``fastvggt[:ratio]``) unchanged."""
+    from vggt_mps.cosa_baselines import normalize_graph_spec
+    from vggt_mps.fastvggt_baseline import is_fastvggt_spec, parse_fastvggt_spec
+
+    if is_fastvggt_spec(spec):
+        parse_fastvggt_spec(spec)  # validate early
+        return spec.strip()
+    return normalize_graph_spec(spec)
+
+
 def _dump_cameras(path: Path, model, pose_enc, gt_extrinsics, graph: Optional[str]) -> None:
     """Save predicted/GT world-to-camera ``[S, 3, 4]`` and the ``[S, S]`` frame mask."""
     if pose_enc is None:
@@ -331,6 +342,18 @@ def _run_graph_config(
     from vggt_mps.cosa_baselines import last_graph_statistics, make_vggt_frame_graph_sparse
     from vggt_mps.cosa_v2 import remove_vggt_cosa_v2
 
+    from vggt_mps.fastvggt_baseline import (
+        is_fastvggt_model, is_fastvggt_spec, parse_fastvggt_spec, set_fastvggt_merging,
+    )
+
+    merge_ratio = None
+    if is_fastvggt_spec(graph):
+        if not is_fastvggt_model(model):
+            raise SystemExit(f"{graph} needs FastVGGT: set FASTVGGT_ROOT=/path/to/FastVGGT")
+        merge_ratio, graph = parse_fastvggt_spec(graph), None
+    if is_fastvggt_model(model):
+        set_fastvggt_merging(model, merge_ratio)
+
     runs = []
     topology = []
     for run in range(n_runs):
@@ -353,6 +376,8 @@ def _run_graph_config(
             _dump_cameras(dump_path, model, m.raw_pose_enc, gt_extrinsics, graph)
         clear_memory()
     remove_vggt_cosa_v2(model)
+    if merge_ratio is not None:
+        set_fastvggt_merging(model, None)
 
     def mean_std(values):
         values = [v for v in values if v is not None and v >= 0]
@@ -364,7 +389,7 @@ def _run_graph_config(
     memories = [m.peak_memory_mb for m, _ in runs]
     last = runs[-1][0]
     config = {
-        "graph": graph or "dense",
+        "graph": graph or (f"fastvggt:{merge_ratio}" if merge_ratio is not None else "dense"),
         "mode": "dense" if graph is None else "sparse",
         "k": k if graph is not None else 0,
         "n_images": last.num_images,
@@ -694,10 +719,8 @@ def run_mask_type_ablation(
     random (seed = run index), sliding_window/temporal and uniform (strided).
     """
     if _sparse_impl() == "cosa_v2":
-        from vggt_mps.cosa_baselines import normalize_graph_spec
-
         configs = [("dense", None, 0)] + [
-            (mask_type, normalize_graph_spec(mask_type), k_nearest)
+            (mask_type, normalize_config_spec(mask_type), k_nearest)
             for mask_type in mask_types
         ]
         return _run_graph_sweep(
