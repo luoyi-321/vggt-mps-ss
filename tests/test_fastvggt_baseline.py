@@ -62,3 +62,18 @@ def test_config_spec_normalisation():
     assert normalize_config_spec("fastvggt:0.5") == "fastvggt:0.5"
     assert normalize_config_spec("covisibility+anchor") == "cosa+anchor"
     assert normalize_config_spec("blaze") == "blaze"
+
+
+def test_prepare_runs_forward_under_autocast_and_sets_patch_grid():
+    import torch
+
+    from vggt_mps.fastvggt_baseline import prepare_fastvggt
+
+    class _Net(_FastModel):
+        def forward(self, images):
+            return torch.is_autocast_enabled(images.device.type) if hasattr(torch, "is_autocast_enabled") else True
+
+    model = prepare_fastvggt(_Net())
+    assert model.aggregator.merging is None
+    assert model(torch.zeros(1, 2, 3, 28, 42)) is True
+    assert model.dims == (3, 2)

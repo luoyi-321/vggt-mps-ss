@@ -9,7 +9,7 @@ switched on per configuration with the spec ``fastvggt`` (merge ratio 0.9, the
 paper default) or ``fastvggt:<ratio>``.  Merging starts at global block 0.
 
 FastVGGT's aggregator casts its input to bfloat16, so the whole FastVGGT model
-runs in bfloat16 (as in the authors' eval scripts); compare it with the ``dense``
+runs in bfloat16 under bf16 autocast (as in the authors' eval scripts); compare it with the ``dense``
 config of the same run, which is VGGT in bfloat16.
 """
 
@@ -20,6 +20,7 @@ import sys
 from pathlib import Path
 from typing import Optional
 
+import torch
 import torch.nn as nn
 
 FASTVGGT_PREFIX = "fastvggt"
@@ -77,6 +78,14 @@ def prepare_fastvggt(model: nn.Module) -> nn.Module:
     """Keep FastVGGT's patch grid in sync with the input size and start with merging off."""
     if not getattr(model, "_fastvggt_prepared", False):
         model.register_forward_pre_hook(_update_patch_dimensions)
+        original_forward = model.forward
+
+        def forward_in_bf16_autocast(images, *args, **kwargs):
+            # FastVGGT's eval runs the forward pass under bf16 autocast; its heads rely on it.
+            with torch.autocast(device_type=images.device.type, dtype=torch.bfloat16):
+                return original_forward(images, *args, **kwargs)
+
+        model.forward = forward_in_bf16_autocast
         model._fastvggt_prepared = True
     set_fastvggt_merging(model, None)
     return model
