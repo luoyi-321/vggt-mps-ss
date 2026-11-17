@@ -450,6 +450,12 @@ def load_model(
         model.load_state_dict(checkpoint)
     model = model.to(device)
     model.eval()
+    if is_fastvggt_model(model):
+        # FastVGGT's aggregator casts images to bfloat16 itself, so it only runs as the
+        # authors run it: the whole model in bfloat16. Its dense config is therefore bf16 too.
+        model = model.to(torch.bfloat16)
+        print("FastVGGT runs fully in bfloat16 (as in its eval scripts); compare with its own dense.")
+        use_bfloat16 = False
 
     # BFloat16 (VGGT-X paper: 74% VRAM reduction, minimal quality loss)
     # Keep prediction heads in float32 for numerical stability.

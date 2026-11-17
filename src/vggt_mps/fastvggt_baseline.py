@@ -7,6 +7,10 @@ same ``models/model.pt`` weights into FastVGGT's ``VGGT`` class.  Merging is
 switched off by default (so ``dense`` is plain VGGT through FastVGGT's code) and
 switched on per configuration with the spec ``fastvggt`` (merge ratio 0.9, the
 paper default) or ``fastvggt:<ratio>``.  Merging starts at global block 0.
+
+FastVGGT's aggregator casts its input to bfloat16, so the whole FastVGGT model
+runs in bfloat16 (as in the authors' eval scripts); compare it with the ``dense``
+config of the same run, which is VGGT in bfloat16.
 """
 
 from __future__ import annotations
@@ -35,6 +39,8 @@ def use_fastvggt_package() -> Optional[Path]:
         return None
     if not (root / "vggt" / "models" / "vggt.py").exists():
         raise SystemExit(f"FASTVGGT_ROOT={root} does not contain vggt/models/vggt.py")
+    if not (root / "merging" / "merge.py").exists():
+        raise SystemExit(f"{root}/merging/merge.py is missing; re-clone FastVGGT (the folder must not be empty)")
     loaded = sys.modules.get("vggt")
     if loaded is not None and root not in Path(loaded.__file__).resolve().parents:
         raise SystemExit(f"vggt was already imported from {loaded.__file__}; set FASTVGGT_ROOT earlier")
