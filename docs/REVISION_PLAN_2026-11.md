@@ -152,6 +152,28 @@ Follow-up with connected base graphs (same sequences, AUC@30; KV fraction in bra
   datasets. With covisibility being worst too, long-range spread matters more than local overlap. This
   lowers the prior for the triplet/co-observation oracle, which tends to pick local clusters.
 
+### Baselines on the same protocol (2026-11-18, scene datasets, pose AUC@30)
+
+BlazeVGGT is our re-implementation (shared K/V set chosen per global block by greedy DPP on camera
+tokens). FastVGGT is the authors' code; its runs are bf16 and are compared with the bf16 dense of the
+same file (dense in brackets). KV for FastVGGT is not meaningful (it merges tokens, not frames). Wall
+clock is only comparable inside one file (fp32 runs: dense 41.8 s at S=48; bf16 runs: 5.2 s).
+
+| Dataset (n) | dense | uniform+anchor | blaze:k6 | blaze:k6+anchor@mid | blaze (eps 0.2, KV) | fastvggt 0.9 | fastvggt 0.5 |
+|---|---|---|---|---|---|---|---|
+| TartanAir (20) | 69.1 | 36.3 | **44.4** | 26.0 | 65.2 (0.47) | 64.3 (69.1) | 68.7 |
+| TUM (9) | 90.8 | 62.9 | **74.8** | 51.1 | 87.4 (0.49) | 86.7 (90.7) | 89.7 |
+| 7-Scenes (20) | 82.1 | 67.7 | **76.0** | 47.7 | 82.1 (0.44) | 80.9 (82.1) | 81.5 |
+| RE10K (20, S=24) | 72.2 | 66.2 | **71.4** | 66.1 | 70.1 (0.42) | 70.4 (71.5) | 71.5 |
+
+- At about the same K/V budget (6 frames of 48), `blaze:k6` beats `uniform+anchor` on all four datasets
+  (+8.1, +11.9, +8.3, +5.2). Our graph is not the best sparse method; the paper must be an analysis paper.
+- Starting the DPP from the middle frame instead of frame 0 costs 18-28 AUC on TartanAir, TUM and
+  7-Scenes (5 on RE10K). The reference-frame effect holds for a second sparsity mechanism.
+- Open: is `blaze:k6` better because of the DPP choice or because every query shares the same K/V set
+  (all frames registered against the same frames)? Control needed: a shared, fixed set of 6 evenly
+  spaced frames including frame 0.
+
 ### Novelty re-check (2026-11-15): reference anchoring is NOT new
 
 - FastVGGT (arXiv 2509.02560, ICLR 2026): first-frame tokens are kept as merge destinations because VGGT's
