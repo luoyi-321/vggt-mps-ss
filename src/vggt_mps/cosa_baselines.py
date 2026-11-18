@@ -36,7 +36,7 @@ from torch import Tensor, nn
 
 from .cosa_v2 import CoSAV2Config, _CoSAV2Controller, make_vggt_cosa_v2
 
-GRAPH_TYPES = ("cosa", "random", "temporal", "uniform", "bridge", "mmr", "blaze")
+GRAPH_TYPES = ("cosa", "random", "temporal", "uniform", "bridge", "mmr", "blaze", "shared")
 DESCRIPTOR_GRAPHS = ("bridge", "mmr")
 DEFAULT_MMR_LAMBDA = 0.5
 ANCHOR_SUFFIX = "+anchor"
@@ -91,6 +91,11 @@ def parse_graph_spec(spec: str) -> Tuple[str, Dict[str, Any]]:
                 options["max_views"] = int(value[1:])
             else:
                 options["epsilon"] = float(value)
+        elif graph_type == "shared":
+            # "shared:k6": 6 evenly spaced frames (from frame 0, or the +anchor@ index) as one K/V set.
+            if not value.startswith("k"):
+                raise ValueError(f"shared takes k<views>, e.g. shared:k6 (got {spec!r})")
+            options["max_views"] = int(value[1:])
         else:
             raise ValueError(f"graph {graph_type!r} takes no option (got {spec!r})")
     if anchor:
@@ -478,6 +483,13 @@ def make_vggt_frame_graph_sparse(
             max_views=options.get("max_views"),
             start=options.get("anchor_frame"),
         )
+    if graph == "shared":
+        # Control for blaze: same shared K/V structure, evenly spaced views, no DPP.
+        from .blaze_baseline import make_vggt_shared
+
+        if "max_views" not in options:
+            raise ValueError("shared needs a view count, e.g. shared:k6")
+        return make_vggt_shared(vggt_model, options["max_views"], start=options.get("anchor_frame"))
     if graph == "cosa" and not options.get("anchor"):
         return make_vggt_cosa_v2(vggt_model, k_nearest=k_nearest, symmetric=symmetric)
     if getattr(vggt_model, "_cosa_v2_controller", None) is not None:
@@ -513,8 +525,8 @@ def last_graph_statistics(vggt_model: nn.Module) -> Optional[Dict[str, float]]:
     if stats["anchor"]:
         stats["anchor_frame"] = resolve_anchor_frame(controller.anchor_frame, stats["frames"])
     stats["descriptor_source"] = controller.descriptor_source
-    if stats["graph"] == "blaze":
-        # The selection changes per block; report the mean K/V share over blocks.
+    if stats["graph"] in ("blaze", "shared"):
+        # The selection can change per block; report the mean K/V share over blocks.
         stats["kv_fraction"] = controller.kv_fraction()
         stats["blaze_epsilon"] = controller.epsilon
         stats["blaze_views_per_layer"] = list(controller.layer_view_counts)

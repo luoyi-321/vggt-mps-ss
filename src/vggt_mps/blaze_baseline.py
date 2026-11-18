@@ -17,6 +17,11 @@ Known differences from the paper: the bandwidth estimator and the Top-K cap are
 not fully specified there (median distance and no cap are used here), and the
 selection runs in all 24 global blocks.  ``start="mid"`` starts from frame
 ``S // 2`` instead of frame 0 (a control, not part of BlazeVGGT).
+
+``make_vggt_shared`` is a control with the same shared-K/V structure but no
+DPP: the K/V set is ``k`` evenly spaced frames ``start + floor(j * S / k)``,
+fixed for every block.  Comparing it with ``blaze:k<k>`` separates the effect
+of the DPP choice from the effect of every query sharing one K/V set.
 """
 
 from __future__ import annotations
@@ -198,6 +203,40 @@ class _BlazeController(_CoSAV2Controller):
         return sum(self.layer_view_counts) / len(self.layer_view_counts) / self.frame_count
 
 
+def uniform_shared_views(frame_count: int, views: int, start: int = 0) -> List[int]:
+    """``views`` evenly spaced frame indices starting at ``start`` (wrapping around)."""
+    views = max(1, min(int(views), frame_count))
+    return sorted({(start + (j * frame_count) // views) % frame_count for j in range(views)})
+
+
+class _SharedController(_BlazeController):
+    """Shared K/V set of evenly spaced frames, the same in every block (no DPP)."""
+
+    graph_type = "shared"
+
+    def select(self, _block, args) -> None:
+        chosen = torch.tensor(
+            uniform_shared_views(self.frame_count, self.max_views, self.start_index()), dtype=torch.long
+        )
+        self.selected = [chosen] * self.batch_size
+        self.layer_view_counts.append(float(len(chosen)))
+        self._union[:, chosen] = True
+        self.last_frame_mask = self._union[:, None, :].expand(-1, self.frame_count, -1).clone()
+
+
+def make_vggt_shared(vggt_model: nn.Module, views: int, start: Any = None) -> nn.Module:
+    """Install the shared evenly-spaced K/V control; remove with ``remove_vggt_cosa_v2``."""
+    if getattr(vggt_model, "_cosa_v2_controller", None) is not None:
+        return vggt_model
+    aggregator = getattr(vggt_model, "aggregator", None)
+    if aggregator is None:
+        raise TypeError("model does not expose a VGGT aggregator")
+    controller = _SharedController(aggregator, epsilon=0.0, max_views=int(views), start=start)
+    controller.install()
+    object.__setattr__(vggt_model, "_cosa_v2_controller", controller)
+    return vggt_model
+
+
 def make_vggt_blaze(vggt_model: nn.Module, epsilon: float = DEFAULT_EPSILON,
                     max_views: Optional[int] = None, start: Any = None) -> nn.Module:
     """Install the BlazeVGGT-style selection; remove with ``remove_vggt_cosa_v2``."""
@@ -212,4 +251,11 @@ def make_vggt_blaze(vggt_model: nn.Module, epsilon: float = DEFAULT_EPSILON,
     return vggt_model
 
 
-__all__ = ["DEFAULT_EPSILON", "dpp_kernel", "greedy_dpp_select", "make_vggt_blaze"]
+__all__ = [
+    "DEFAULT_EPSILON",
+    "dpp_kernel",
+    "greedy_dpp_select",
+    "make_vggt_blaze",
+    "make_vggt_shared",
+    "uniform_shared_views",
+]
