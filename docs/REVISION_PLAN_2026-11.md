@@ -174,6 +174,30 @@ clock is only comparable inside one file (fp32 runs: dense 41.8 s at S=48; bf16 
   (all frames registered against the same frames)? Control needed: a shared, fixed set of 6 evenly
   spaced frames including frame 0.
 
+### Shared K/V control (2026-11-29): the DPP adds nothing, the shared set and frame 0 do
+
+`shared:k6` = one fixed K/V set of 6 evenly spaced frames {0, S/6, ...} for every query and block (no
+DPP). `+anchor@4` (`@2` on RE10K) shifts the set so it no longer contains frame 0. Pose AUC@30; paired
+tests are within the same sequences (uniform+anchor comes from an earlier run, so no paired p).
+
+| Dataset (n) | dense | uniform+anchor | blaze:k6 | shared:k6 | shared:k6 vs blaze:k6 | shared, no frame 0 | vs shared:k6 |
+|---|---|---|---|---|---|---|---|
+| TartanAir (20) | 69.1 | 36.3 | 44.4 | **51.6** | +7.3, 15/20, p=0.038 | 41.4 | -10.2, p=0.002 |
+| TUM (9) | 90.8 | 62.9 | 74.8 | 74.6 | -0.2, p=0.96 | 44.8 | -29.8, p=0.004 |
+| 7-Scenes (20) | 82.1 | 67.7 | 76.0 | **78.4** | +2.4, p=0.23 | 42.6 | -35.8, p<0.001 |
+| RE10K (20, S=24) | 72.2 | 66.2 | 71.4 | 71.1 | -0.3, p=0.67 | 53.7 | -17.4, p<0.001 |
+
+- Content-adaptive DPP selection is no better than evenly spaced frames (better on none, worse on
+  TartanAir). BlazeVGGT's gain over our per-query graph comes from the shared K/V structure.
+- At the same budget a shared set beats per-query graphs (uniform+anchor) by +5 to +15 AUC.
+- Frame 0 inside the shared set is worth 10-36 AUC: the third mechanism where the reference frame matters.
+- Wall clock of this run is about 2x the earlier one for every config (dense 78 s vs 41.8 s), so the GPU
+  was shared; compare times only within a run. shared:k6 and blaze:k6 have the same K/V cost.
+- Candidate claims for the analysis paper: (1) the reference frame must be in K/V; (2) one K/V set shared
+  by all queries beats per-query neighbourhoods; (3) which other frames are chosen matters little.
+- Next: budget sweep (k = 3, 4, 8, 12) for shared vs blaze; CO3D bottle with depth (AbsRel); a paired
+  test shared:k6 vs uniform+anchor with the earlier result files.
+
 ### Novelty re-check (2026-11-15): reference anchoring is NOT new
 
 - FastVGGT (arXiv 2509.02560, ICLR 2026): first-frame tokens are kept as merge destinations because VGGT's
