@@ -1,0 +1,565 @@
+%% Revised manuscript (R1) for Machine Vision and Applications (Springer), sn-jnl format.
+%% Numbers marked \PENDING{} come from runs that are still on the server;
+%% \VERIFY{} marks facts (authors, protocol details) that must be checked before submission.
+
+\documentclass[pdflatex,sn-mathphys-num]{sn-jnl}
+
+\usepackage{graphicx}
+\usepackage{amsmath,amssymb,amsfonts}
+\usepackage{booktabs}
+\usepackage{multirow}
+\usepackage{url}
+\usepackage{xcolor}
+\usepackage{makecell}
+\graphicspath{{figures/}}
+
+\newcommand{\PENDING}[1]{\textcolor{orange}{[pending: #1]}}
+\newcommand{\VERIFY}[1]{\textcolor{red}{[verify: #1]}}
+
+\begin{document}
+
+\title[A Shared, Reference-Anchored Key Set for Sparse VGGT]{What Does Sparse Global Attention in VGGT Need? A Shared, Reference-Anchored Key Set}
+
+\author[1]{\fnm{Pant Suvan} \sur{Nath}}
+
+\author*[1]{\fnm{Yang} \sur{Lu}}\email{yanglu@uestc.edu.cn}
+
+\author[2]{\fnm{Vilaiphone} \sur{Sulixay}}
+
+\affil*[1]{\orgdiv{School of Automation Engineering}, \orgname{University of Electronic Science and Technology of China (UESTC)}, \orgaddress{\city{Chengdu}, \country{China}}}
+
+\affil[2]{\orgname{Laligence Research}}
+
+\abstract{
+The global attention layers of the Visual Geometry Grounded Transformer (VGGT) scale quadratically
+with the number of input frames, and several training-free methods now restrict which frames each
+frame may attend to. We study this design space under one protocol: frame-level sparse global
+attention with a measured key/value budget, evaluated on camera pose for five datasets (CO3D,
+TUM RGB-D, 7-Scenes, RealEstate10K and TartanAir) and on depth for CO3D, with paired permutation
+tests over sequences. Three findings emerge. First, every per-query neighbourhood graph we tested
+(appearance covisibility, temporal, uniform, random) preserves depth but collapses pose accuracy;
+connecting every frame to VGGT's reference frame recovers most of the loss, and moving the same hub
+to another frame does not, also when the frame order is shuffled. Second, at the same budget, one
+key set shared by all query frames is consistently better than per-query neighbourhoods
+(+5 to +15 AUC@30 with 6 of 48 frames). Third, which frames enter the shared set matters little:
+evenly spaced frames match a determinantal-point-process selection on camera tokens (the selection
+of the recent BlazeVGGT), while removing the reference frame from the set costs 10--36 AUC@30.
+With this structure, the sparse model runs 3.5$\times$ faster than dense VGGT at 48 frames in our
+implementation, without training. Peak memory is unchanged. We also report FastVGGT token merging
+under the same protocol.
+}
+
+\keywords{VGGT, sparse attention, multi-view 3D reconstruction, camera pose estimation, training-free acceleration}
+
+\maketitle
+
+%% ---------------------------------------------------------------------------
+\section{Introduction}\label{sec:intro}
+
+Feed-forward reconstruction models predict cameras, depth and point maps for a set of images in
+one forward pass~\cite{dust3r2024,fast3r2025,vggt2025}. VGGT~\cite{vggt2025} alternates
+frame-wise attention, which mixes the tokens of one image, with global attention over the tokens
+of all $S$ images. With about $P=1{,}374$ tokens per frame, each global layer attends over $SP$
+tokens, and its cost grows as $S^2P^2$. This quadratic term dominates the run time once $S$
+reaches a few dozen frames.
+
+A natural remedy, and the one taken in our original submission, is to let each frame attend only
+to a few related frames, for example its nearest neighbours in an appearance descriptor space.
+Several training-free variants of this idea have since appeared: block-sparse global
+attention~\cite{blocksparse2025}, token merging that keeps the first frame intact~\cite{fastvggt2025},
+layer-wise redundancy removal~\cite{regimevggt2026}, and frame-level key/value selection with a
+determinantal point process (DPP) on camera tokens~\cite{blazevggt2026}. Each paper proposes one
+rule and evaluates it under its own protocol, so it is unclear which property of the sparsity
+pattern actually matters.
+
+This paper answers that question with controlled experiments rather than proposing a new
+selection rule. We fix VGGT's weights, restrict the keys and values of each global layer to a
+subset of frames, and vary only how that subset is chosen, at matched and measured budgets. We
+evaluate camera pose on four scene datasets and on CO3D, and depth on CO3D, and test every
+comparison with paired statistics over sequences. Our findings are:
+
+\begin{enumerate}
+\item \textbf{Pose, not depth, is what sparse attention breaks, and the reference frame explains
+most of it.} All per-query graphs keep depth within 0.005 AbsRel of dense VGGT but lose 65--80
+AUC@30 points of pose accuracy on CO3D. Adding frame~0, which defines VGGT's output coordinate
+system, to every frame's key set recovers most of the loss; the same hub placed on the middle
+frame recovers much less, and the gap persists when the frame order is shuffled.
+\item \textbf{A shared key set beats per-query neighbourhoods.} When all query frames attend to the
+same few frames, pose accuracy is higher than with per-query graphs of the same budget on all
+datasets.
+\item \textbf{The choice of the other frames matters little.} Evenly spaced frames are as good as
+DPP selection, appearance covisibility is the worst neighbour rule, and temporal neighbours hurt.
+\end{enumerate}
+
+The resulting configuration---a fixed, shared, evenly spaced key set that contains the reference
+frame---needs no descriptor, no per-layer selection and no training, and it is
+3.5$\times$ faster than dense VGGT at 48 frames with our gather-based implementation.
+
+Compared with the original submission, the claim has changed. We no longer claim that
+DINOv2-based covisibility is the right graph; our own controls show that it is the worst one for
+pose. We report measured key/value fractions and wall-clock times only, and no projected
+speedups.
+
+%% ---------------------------------------------------------------------------
+\section{Related Work}\label{sec:related}
+
+\paragraph{Feed-forward multi-view reconstruction.}
+DUSt3R~\cite{dust3r2024} regresses point maps for image pairs and aligns them globally.
+Fast3R~\cite{fast3r2025} processes many views in one pass, and VGGT~\cite{vggt2025} predicts
+cameras, depth, point maps and tracks jointly with alternating frame and global attention. VGGT
+expresses all predicted cameras in the coordinate system of the first input frame, a property
+that turns out to be central for sparsification (Section~\ref{sec:reference}).
+
+\paragraph{Training-free acceleration of VGGT.}
+Faster VGGT with block-sparse global attention~\cite{blocksparse2025} keeps the attention blocks
+with high estimated mass and keeps special tokens dense. FastVGGT~\cite{fastvggt2025} merges
+tokens in the global layers and protects the first frame's tokens because the world frame is
+defined there; LiteVGGT~\cite{litevggt2025} caches merged tokens with geometry-aware scores.
+AVGGT~\cite{avggt2025} and RegimeVGGT~\cite{regimevggt2026} analyse which global layers and tokens
+are redundant; RegimeVGGT keeps a dense frame-0 anchor and dense camera and register tokens.
+BlazeVGGT~\cite{blazevggt2026} is closest to our setting: in each global layer it selects a subset
+of frames by greedy DPP over camera tokens and lets all frames attend only to that subset. These
+methods keep the first frame for the same reason we identify, but none of them tests whether the
+anchor's \emph{identity} matters, whether the key set should be \emph{shared} across queries, or
+whether its content-adaptive selection beats a fixed one. We test all three.
+
+\paragraph{Sparse attention.}
+Local, strided and random attention patterns~\cite{longformer2020,bigbird2021} and windowed
+attention~\cite{liu2021swin} reduce the quadratic cost in language and vision transformers; global
+tokens in Longformer and BigBird play a role similar to our shared key set. Training-free sparse
+kernels~\cite{zhang2025sparge} and memory-efficient exact attention~\cite{flash2022} are
+complementary to the patterns studied here.
+
+%% ---------------------------------------------------------------------------
+\section{Frame-Level Sparse Global Attention}\label{sec:method}
+
+\subsection{Setting}
+Let $X\in\mathbb{R}^{S\times P\times C}$ be the tokens entering a global attention layer of VGGT.
+Dense global attention computes, for every frame $i$,
+\begin{equation}
+O_i = \mathrm{softmax}\!\left(\frac{Q_i K^\top}{\sqrt{d}}\right) V,
+\end{equation}
+where $Q_i\in\mathbb{R}^{P\times d}$ are the queries of frame $i$ and $K,V\in\mathbb{R}^{SP\times d}$
+are the keys and values of all frames. Frame-level sparse attention replaces $K,V$ by the rows of a
+key set $\mathcal{N}(i)\subseteq\{0,\dots,S-1\}$:
+\begin{equation}
+O_i = \mathrm{softmax}\!\left(\frac{Q_i K_{\mathcal{N}(i)}^\top}{\sqrt{d}}\right) V_{\mathcal{N}(i)}.
+\end{equation}
+All queries are kept, the frame-wise attention layers are unchanged, and the rule is applied in all
+24 global layers. No weight is changed. We report the \emph{key/value fraction}
+\begin{equation}
+\rho = \frac{1}{S^2}\sum_{i=0}^{S-1} |\mathcal{N}(i)|,
+\end{equation}
+computed from the mask actually used in the forward pass (averaged over layers when the mask changes
+per layer). This replaces the closed-form sparsity estimate of the original submission, which did
+not account for symmetric closure correctly.
+
+\subsection{Per-query graphs}
+A per-query graph gives each frame $i$ its own neighbours $G(i)$ with $|G(i)|=k$, and
+$\mathcal{N}(i)=\{i\}\cup G(i)\cup\{j: i\in G(j)\}$ after symmetric closure. We use $k=3$:
+\begin{itemize}
+\item \emph{covisibility}: the $k$ frames with the highest cosine similarity of DINOv2~\cite{dinov2}
+CLS tokens (the original CoSA graph);
+\item \emph{temporal}: the $k$ nearest frames in input order;
+\item \emph{uniform}: offsets $\lfloor jS/(k+1)\rfloor$, $j=1,\dots,k$, modulo $S$;
+\item \emph{random}: $k$ frames drawn uniformly (fixed seed);
+\item \emph{bridge:$b$}: $k-b$ most similar frames plus $b$ frames spread over the sequence.
+\end{itemize}
+The suffix \emph{+anchor} adds frame~0 to every key set and every frame to frame~0's key set
+($\approx 2/S$ extra budget); \emph{+anchor@mid} uses frame $\lfloor S/2\rfloor$ instead.
+Note that \emph{uniform} with $k=3$ is disconnected: all offsets are multiples of $S/4$, so it
+splits into $S/4$ components of four frames.
+
+\subsection{Shared key sets}
+A shared key set uses the same $\mathcal{N}(i)=A$ for every query frame. We compare two rules with
+$|A|=m$:
+\begin{itemize}
+\item \emph{shared:k$m$}: the evenly spaced frames $A=\{(s+\lfloor jS/m\rfloor)\bmod S: j=0,\dots,m-1\}$,
+fixed for all layers. With start $s=0$ the set contains the reference frame; we also shift $s$ by
+half a spacing so that it does not.
+\item \emph{blaze:k$m$}: our re-implementation of BlazeVGGT's selection~\cite{blazevggt2026}. At the
+input of each global layer, the camera tokens of all frames are centred and $\ell_2$-normalised, a
+kernel $L_{ij}=\exp(-d_{ij}/\sigma)$ is built on their cosine distance with $\sigma$ the median
+off-diagonal distance, and greedy DPP MAP inference starting from frame~0 picks $m$ frames. With a
+residual threshold $\varepsilon=0.2$ instead of a fixed $m$ (\emph{blaze}), the budget adapts to the
+sequence. The official code was not available; the bandwidth rule is our choice where the paper is
+not specific.
+\end{itemize}
+A frame outside $A$ does not attend to its own tokens in the global layer; it still does in the
+frame-wise layers.
+
+\subsection{Token merging baseline}
+FastVGGT~\cite{fastvggt2025} reduces the number of tokens rather than frames. We run the authors'
+code with merge ratios 0.9 (their default) and 0.5. Its aggregator requires bfloat16, so it is
+compared with dense VGGT in bfloat16 through the same code. The key/value fraction is not defined
+for it.
+
+\subsection{Implementation}
+The sparse layers gather the key and value blocks of $\mathcal{N}(i)$ for each query frame and call
+PyTorch's scaled dot-product attention. A test verifies that the patched model reproduces dense
+VGGT exactly when $\mathcal{N}(i)$ contains all frames, and that removing the patch restores the
+original model. Code and run scripts will be released.
+
+%% ---------------------------------------------------------------------------
+\section{Evaluation Protocol}\label{sec:protocol}
+
+\paragraph{Data.}
+CO3D~\cite{co3d2021} \emph{bottle}: 20 sequences with $S=72$ frames, with ground-truth depth and
+cameras. Scene datasets, pose only: TUM RGB-D~\cite{tum2012} (9 sequences), 7-Scenes~\cite{shotton2013}
+(20), RealEstate10K~\cite{re10k2018} (20, $S=24$) and TartanAir~\cite{tartanair2020} (20); $S=48$
+unless stated. \VERIFY{frame sampling per sequence (stride or uniform subsampling) and how sequences
+were chosen}. Images are preprocessed as in VGGT (width 518, centre crop).
+
+\paragraph{Pose metrics.}
+For every frame pair we compute the relative rotation error and the angle between relative
+translation directions. RRA@30 and RTA@30 are the fractions of pairs below 30$^\circ$, and AUC@30 is
+the area under the accuracy curve of the pair error $\max(\text{rotation},\text{translation})$ up
+to 30$^\circ$, as in VGGT~\cite{vggt2025}. For each dataset we choose the ground-truth pose
+convention with dense VGGT (e.g.\ world-to-camera, NED axes for TartanAir) and keep it fixed; the
+chosen convention reaches dense AUC@30 of 64--94, while the alternatives reach 1--61.
+
+\paragraph{Depth metrics.}
+AbsRel on CO3D after median scaling, with the prediction resized to the cropped ground truth and
+CO3D's depth masks applied. Depth is decoded from CO3D's 16-bit float PNGs with the dataset scale.
+
+\paragraph{Statistics.}
+All configurations of one table are run on the same sequences. For a difference between two
+configurations we report the mean over sequences, the number of sequences where the first is better,
+and a two-sided paired sign-flip permutation test (exact for $n\le 18$, 200{,}000 samples otherwise).
+
+\paragraph{Timing.}
+One NVIDIA RTX A6000 (48\,GB), float32 unless stated. Each configuration has an untimed warm-up
+forward pass for every input shape; we report the forward time of VGGT including heads. Peak memory
+is \texttt{torch.cuda.max\_memory\_allocated}. Times are compared only within one run, because
+the GPU was shared with other jobs in some runs.
+
+%% ---------------------------------------------------------------------------
+\section{Results}\label{sec:results}
+
+\subsection{Per-query graphs preserve depth but not pose}\label{sec:collapse}
+
+Table~\ref{tab:collapse} shows CO3D bottle with $k=3$ ($\rho\approx 0.07$--$0.10$). Depth changes
+little: all graphs are within 0.001 AbsRel of each other ($p>0.1$) and about 0.005 worse than dense.
+Pose collapses: AUC@30 drops from 84.8 to 5--19. The covisibility graph is the worst; every other
+graph beats it on 16--19 of 19 sequences ($p<0.001$). Depth-only evaluation, as in our original
+submission, therefore hides the main failure mode of sparse global attention.
+
+\begin{table}[t]
+\centering
+\caption{CO3D bottle, $S=72$, $k=3$, 19 sequences with pose ground truth. Time is the forward pass
+(float32, A6000).}
+\label{tab:collapse}
+\begin{tabular}{lcccccc}
+\toprule
+Config & Time (s) & $\rho$ & AbsRel & RRA@30 & RTA@30 & AUC@30 \\
+\midrule
+dense        & 141.2 & 1.000 & 0.0216 & 100.0 & 96.9 & 84.8 \\
+uniform      &  24.5 & 0.073 & 0.0257 &  46.5 & 50.8 & 14.8 \\
+random       &  29.2 & 0.104 & 0.0267 &  62.2 & 62.2 & 19.2 \\
+bridge:2     &  24.5 & 0.068 & 0.0265 &  40.3 & 42.9 & 10.6 \\
+bridge:1     &  25.0 & 0.073 & 0.0268 &  39.0 & 37.1 &  8.1 \\
+covisibility &  25.1 & 0.073 & 0.0268 &  34.7 & 28.7 &  4.6 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{The reference frame}\label{sec:reference}
+
+VGGT predicts every camera in the coordinate system of frame~0. In a $k=3$ graph most frames never
+attend to frame~0. Adding it to every key set (\emph{+anchor}) raises AUC@30 by 58--64 points for
+uniform, bridge:2 and covisibility on all 19 sequences ($p<0.001$), with no change in depth
+($p>0.7$). The same budget spent on random edges does not help: uniform+anchor beats random by 53.9
+AUC@30 on 20 of 20 sequences.
+
+A hub alone also shortens paths between frames. To separate the two effects, Table~\ref{tab:hub}
+places the same hub on the middle frame. The middle hub recovers part of the loss, but the
+reference hub is 27 AUC@30 better (20/20, $p<0.001$). Because the middle frame of an orbit is also
+the farthest frame from frame~0, we repeat the test with shuffled input order, where frame~0 and the
+middle frame are both random views. The reference hub is still 14.6 AUC@30 better (17/20,
+$p<0.001$), and the anchor now also improves depth (AbsRel $-0.0017$, $p=0.013$). The effect
+therefore follows VGGT's coordinate frame, not the temporal position.
+
+Table~\ref{tab:scenes} confirms the ordering on the four scene datasets: the reference anchor beats
+the middle anchor on every dataset (TUM 9/9, 7-Scenes 20/20, RealEstate10K 15/20, TartanAir 17/20).
+
+\begin{table}[t]
+\centering
+\caption{Hub position, CO3D bottle, $S=72$, uniform base graph, 20 sequences. Left: input in
+capture order. Right: input order shuffled (seed 0).}
+\label{tab:hub}
+\begin{tabular}{lccc|c}
+\toprule
+ & \multicolumn{3}{c|}{ordered} & shuffled \\
+Graph & RRA@30 & RTA@30 & AUC@30 & AUC@30 \\
+\midrule
+no hub                & 46.5 & 50.8 & 14.8 & 10.6 \\
+hub at middle frame   & 86.5 & 79.9 & 45.0 & 48.5 \\
+hub at frame 0        & 97.3 & 90.7 & 72.3 & 63.1 \\
+dense                 & 99.0 & 94.3 & 81.2 & 82.0 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{table*}[t]
+\centering
+\caption{Pose AUC@30 on scene datasets, per-query graphs with $k=3$, $S=48$ (RealEstate10K $S=24$),
+and CO3D bottle ($S=72$; the anchored and unanchored CO3D graphs come from two runs on the same
+sequences, with dense AUC@30 84.8 and 81.2).}
+\label{tab:scenes}
+\footnotesize\setlength{\tabcolsep}{4pt}
+\begin{tabular}{lccccccc}
+\toprule
+Dataset ($n$) & dense & uniform & \makecell{uniform\\+anchor@mid} & \makecell{uniform\\+anchor} & covis. & \makecell{covis.\\+anchor} & random \\
+\midrule
+TUM (9)            & 90.8 & 10.4 & 25.3 & 62.9 &  6.0 & 44.3 & 15.2 \\
+7-Scenes (20)      & 82.1 & 17.0 & 42.2 & 67.7 &  6.4 & 56.4 & 17.8 \\
+RealEstate10K (20) & 72.2 & 49.4 & 56.9 & 66.2 & 24.1 & 57.2 & 39.3 \\
+TartanAir (20)     & 69.1 & 12.9 & 24.0 & 36.3 &  6.6 & 18.7 & 10.0 \\
+CO3D bottle (20)   & 81.2 & 14.8 & 45.0 & 72.3 &  4.6 & 60.3 & 18.4 \\
+\bottomrule
+\end{tabular}
+\end{table*}
+
+\subsection{Which neighbours?}\label{sec:neighbours}
+
+Once the anchor is present, the base graph matters less than its rule suggests, and
+appearance similarity is harmful. With shuffled input, where index-based rules lose their meaning,
+covisibility+anchor is worse than uniform+anchor in both depth (AbsRel $+0.0056$) and pose
+(AUC@30 $-7.1$), with uniform+anchor better on 19 and 16 of 20 sequences (both $p<0.001$). On TartanAir and TUM, temporal+anchor has more budget than
+uniform+anchor ($\rho=0.141$ vs $0.122$) but is 17.8 and 16.5 AUC@30 worse, while a connected
+random+anchor graph with 48\% more budget is only 2--3 points better and not significantly
+($p=0.20$, $0.09$). Neighbours that look alike or are close in time add little information for
+registering a frame.
+
+We also measured where the remaining pose error occurs. For each frame pair we computed the excess
+error of uniform+anchor over dense and regressed it on the hop distance in a connected random base
+graph, controlling for the temporal gap and the ground-truth relative rotation. Each extra hop adds
+only 2.4$^\circ$ on TartanAir (95\% CI [1.7, 3.1]) and 1.1$^\circ$ on TUM ([0.5, 1.7]), while pairs
+that are directly connected already carry 16.2$^\circ$ and 11.8$^\circ$ of excess error. Error
+propagation along the graph is therefore not the main cause of the remaining gap.
+
+\subsection{Shared key sets}\label{sec:shared}
+
+Table~\ref{tab:shared} compares per-query and shared key sets with six frames out of 48
+($\rho=0.125$; 6 of 24 on RealEstate10K). The shared sets are better on every dataset: evenly
+spaced \emph{shared:k6} improves on uniform+anchor by 15.3, 11.7, 10.7 and 4.9 AUC@30 on TartanAir,
+TUM, 7-Scenes and RealEstate10K \PENDING{paired test with uniform+anchor in the same run}.
+
+The DPP selection does not explain this gain. \emph{shared:k6} is never significantly worse than
+\emph{blaze:k6} and is better on TartanAir ($+7.3$, 15/20, $p=0.038$). The reference frame, in
+contrast, matters again: shifting the evenly spaced set by half a spacing, so that it no longer
+contains frame~0, costs 10.2--35.8 AUC@30 ($p\le 0.004$ on all datasets). Starting the DPP from the
+middle frame instead of frame~0 costs 18--28 points on TartanAir, TUM and 7-Scenes and 5 on
+RealEstate10K.
+
+\begin{table*}[t]
+\centering
+\caption{Shared versus per-query key sets, pose AUC@30, budget six frames ($\rho=0.125$;
+RealEstate10K 0.250). ``no frame 0'': the shared set shifted by half a spacing. $\Delta$:
+paired difference with permutation $p$ in brackets (shared:k6 wins 15/20, 5/9, 9/20, 9/20).}
+\label{tab:shared}
+\footnotesize\setlength{\tabcolsep}{2.2pt}
+\begin{tabular}{lccccccc}
+\toprule
+Dataset ($n$) & dense & \makecell{uniform\\+anchor} & blaze:k6 & \makecell{blaze:k6\\start mid} & shared:k6 & \makecell{shared:k6\\$-$ blaze:k6} & \makecell{shared:k6\\no frame 0} \\
+\midrule
+TartanAir (20)     & 69.1 & 36.3 & 44.4 & 26.0 & \textbf{51.6} & $+7.3$ (0.038) & 41.4 \\
+TUM (9)            & 90.8 & 62.9 & 74.8 & 51.1 & 74.6 & $-0.2$ (0.96) & 44.8 \\
+7-Scenes (20)      & 82.1 & 67.7 & 76.0 & 47.7 & \textbf{78.4} & $+2.4$ (0.23) & 42.6 \\
+RealEstate10K (20) & 72.2 & 66.2 & 71.4 & 66.1 & 71.1 & $-0.3$ (0.67) & 53.7 \\
+CO3D bottle (20)   & \PENDING{} & \PENDING{} & \PENDING{} & -- & \PENDING{} & \PENDING{} & \PENDING{} \\
+\bottomrule
+\end{tabular}
+\end{table*}
+
+\PENDING{Budget sweep $m\in\{3,4,8,12\}$ for shared versus blaze; CO3D depth (AbsRel) for the shared
+sets.}
+
+\subsection{Comparison with FastVGGT and adaptive BlazeVGGT}\label{sec:baselines}
+
+Table~\ref{tab:baselines} adds the adaptive BlazeVGGT selection ($\varepsilon=0.2$) and FastVGGT.
+The adaptive budget settles at $\rho=0.42$--$0.49$ and stays within 0--3.8 AUC@30 of dense. FastVGGT
+loses 1.2--4.8 points at merge ratio 0.9 and 0--1.0 at 0.5, with a 1.33$\times$ speedup in bfloat16
+at 48 frames (5.2\,s to 3.9\,s). Token merging and frame selection reduce different factors of the
+cost ($P$ and $S$) and can in principle be combined.
+
+\begin{table}[t]
+\centering
+\caption{Baselines, pose AUC@30. FastVGGT runs in bfloat16 and is compared with dense VGGT in
+bfloat16 (in brackets). Adaptive BlazeVGGT uses $\varepsilon=0.2$; $\rho$ in brackets.}
+\label{tab:baselines}
+\small
+\begin{tabular}{lcccc}
+\toprule
+Dataset & dense & blaze ($\rho$) & FastVGGT 0.9 & FastVGGT 0.5 \\
+\midrule
+TartanAir     & 69.1 & 65.2 (0.47) & 64.3 (69.1) & 68.7 \\
+TUM           & 90.8 & 87.4 (0.49) & 86.7 (90.7) & 89.7 \\
+7-Scenes      & 82.1 & 82.1 (0.44) & 80.9 (82.1) & 81.5 \\
+RealEstate10K & 72.2 & 70.1 (0.42) & 70.4 (71.5) & 71.5 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Efficiency}\label{sec:efficiency}
+
+All times are measured end to end, without projection. At $S=48$ in float32, dense VGGT takes
+41.8\,s per sequence, uniform+anchor 12.4\,s (3.4$\times$), and the six-frame shared and DPP sets
+12.0\,s (3.5$\times$). The gain grows with $S$: 1.7$\times$ at $S=24$ and 5.1$\times$ for
+uniform+anchor at $S=72$ on CO3D. Peak memory does not change (26.0\,GB at $S=72$ for all
+configurations), because it is dominated by the stored outputs of the 24 aggregator layers rather
+than by attention. We therefore make no claim about memory. Our gather-based kernel copies the
+selected key and value blocks for every query frame; a shared key set needs only one copy per layer,
+which a dedicated implementation could exploit further.
+
+%% ---------------------------------------------------------------------------
+\section{Discussion}\label{sec:discussion}
+
+\paragraph{Why a shared, anchored set?}
+VGGT's camera head reads the tokens after the last global layer and outputs poses relative to
+frame~0. A sparse key set decides which frames' features each frame can be registered against.
+With a per-query graph, frames are registered against different, partly disjoint frame sets; with a
+shared set, all frames see the same frames, including the one that defines the output coordinate
+system. Our measurements are consistent with this picture---the reference frame matters in three
+different sparsity mechanisms, sharing helps at equal budget, and graph distance explains little of
+the remaining error---but they do not prove it, and an analysis of attention maps or probing of the
+camera tokens would be a natural next step.
+
+\paragraph{Limitations.}
+Depth is evaluated on one CO3D category; the scene datasets have no dense depth in our protocol.
+The budget comparison in Table~\ref{tab:shared} uses six frames; \PENDING{sweep}. BlazeVGGT is our
+re-implementation and may differ from the authors' code in the kernel bandwidth. Wall-clock gains
+depend on our gather-based implementation and on float32; fused block-sparse kernels and bfloat16
+would change the absolute numbers. We did not combine frame selection with token merging.
+
+%% ---------------------------------------------------------------------------
+\section{Conclusion}\label{sec:conclusion}
+
+Training-free frame-level sparsification of VGGT's global attention keeps depth but loses pose,
+unless the key set contains the reference frame. At a fixed budget, one key set shared by all query
+frames is better than per-query neighbourhoods, and evenly spaced frames are as good as a
+content-adaptive DPP selection. A fixed, shared, anchored set of six frames out of 48 runs
+3.5$\times$ faster than dense VGGT. We recommend that future sparsification methods for
+reference-frame models report pose, state whether the reference frame is kept, and compare against
+this simple baseline.
+
+%% ---------------------------------------------------------------------------
+\section*{Declarations}
+
+\textbf{Funding.} Not applicable.
+\textbf{Competing interests.} The authors declare no competing interests.
+\textbf{Ethics approval and consent to participate.} Not applicable; only public datasets are used.
+\textbf{Consent for publication.} Not applicable.
+\textbf{Data availability.} CO3D, TUM RGB-D, 7-Scenes, RealEstate10K and TartanAir are publicly
+available from their authors.
+\textbf{Code availability.} Code and run scripts will be released on publication.
+\textbf{Use of AI-assisted tools.} \VERIFY{disclosure wording per the journal policy: which tools
+were used for code and for language editing}.
+\textbf{Author contributions.} \VERIFY{update for the revision}.
+
+\begin{thebibliography}{99}
+\small
+
+\bibitem{vggt2025}
+J.~Wang, M.~Chen, N.~Karaev, A.~Vedaldi, C.~Rupprecht, D.~Novotny:
+VGGT: Visual Geometry Grounded Transformer.
+In: Proc. IEEE/CVF CVPR, pp.~5294--5306 (2025).
+
+\bibitem{dust3r2024}
+S.~Wang, V.~Leroy, Y.~Cabon, B.~Chidlovskii, J.~Revaud:
+DUSt3R: Geometric 3D Vision Made Easy.
+In: Proc. IEEE/CVF CVPR, pp.~20697--20709 (2024).
+
+\bibitem{fast3r2025}
+J.~Yang, A.~Sax, K.~J.~Liang, M.~Henaff, H.~Tang, A.~Cao, J.~Chai, F.~Meier, M.~Feiszli:
+Fast3R: Towards 3D Reconstruction of 1000+ Images in One Forward Pass.
+In: Proc. IEEE/CVF CVPR (2025). \VERIFY{author list and pages}
+
+\bibitem{fastvggt2025}
+Y.~Shen et al.:
+FastVGGT: Training-Free Acceleration of Visual Geometry Transformer.
+arXiv:2509.02560 (2025). \VERIFY{ICLR 2026 version}
+
+\bibitem{litevggt2025}
+Z.~Shu et al.:
+LiteVGGT: Boosting Vanilla VGGT via Geometry-aware Cached Token Merging.
+arXiv:2512.04939 (2025). \VERIFY{conference version}
+
+\bibitem{blocksparse2025}
+C.-S.~B.~Wang, C.~Schmidt, J.~Piekenbrinck, B.~Leibe:
+Faster VGGT with Block-Sparse Global Attention.
+arXiv:2509.07120 (2025).
+
+\bibitem{avggt2025}
+\VERIFY{authors}:
+AVGGT: Rethinking Global Attention for Accelerating VGGT.
+arXiv:2512.02541 (2025).
+
+\bibitem{regimevggt2026}
+\VERIFY{authors}:
+RegimeVGGT: Layer-Wise Spatially Preserving Redundancy Removal for Visual Geometry Grounded Transformer.
+arXiv:2606.18439 (2026).
+
+\bibitem{blazevggt2026}
+\VERIFY{authors}:
+BlazeVGGT: 13$\times$ Faster VGGT at 2,000 Frames via Camera Token without Training.
+arXiv:2610.29454 (2026).
+
+\bibitem{dinov2}
+M.~Oquab et al.:
+DINOv2: Learning Robust Visual Features without Supervision.
+Trans. Mach. Learn. Res. (2024).
+
+\bibitem{co3d2021}
+J.~Reizenstein, R.~Shapovalov, P.~Henzler, L.~Sbordone, P.~Labatut, D.~Novotny:
+Common Objects in 3D: Large-Scale Learning and Evaluation of Real-life 3D Category Reconstruction.
+In: Proc. IEEE/CVF ICCV, pp.~10901--10911 (2021).
+
+\bibitem{tum2012}
+J.~Sturm, N.~Engelhard, F.~Endres, W.~Burgard, D.~Cremers:
+A Benchmark for the Evaluation of RGB-D SLAM Systems.
+In: Proc. IEEE/RSJ IROS, pp.~573--580 (2012).
+
+\bibitem{shotton2013}
+J.~Shotton, B.~Glocker, C.~Zach, S.~Izadi, A.~Criminisi, A.~Fitzgibbon:
+Scene Coordinate Regression Forests for Camera Relocalization in RGB-D Images.
+In: Proc. IEEE CVPR, pp.~2930--2937 (2013).
+
+\bibitem{re10k2018}
+T.~Zhou, R.~Tucker, J.~Flynn, G.~Fyffe, N.~Snavely:
+Stereo Magnification: Learning View Synthesis using Multiplane Images.
+ACM Trans. Graph. 37(4), 65 (2018).
+
+\bibitem{tartanair2020}
+W.~Wang, D.~Zhu, X.~Wang, Y.~Hu, Y.~Qiu, C.~Wang, Y.~Hu, A.~Kapoor, S.~Scherer:
+TartanAir: A Dataset to Push the Limits of Visual SLAM.
+In: Proc. IEEE/RSJ IROS, pp.~4909--4916 (2020).
+
+\bibitem{longformer2020}
+I.~Beltagy, M.~E.~Peters, A.~Cohan:
+Longformer: The Long-Document Transformer.
+arXiv:2004.05150 (2020).
+
+\bibitem{bigbird2021}
+M.~Zaheer et al.:
+Big Bird: Transformers for Longer Sequences.
+In: Proc. NeurIPS (2020).
+
+\bibitem{liu2021swin}
+Z.~Liu et al.:
+Swin Transformer: Hierarchical Vision Transformer using Shifted Windows.
+In: Proc. IEEE/CVF ICCV, pp.~10012--10022 (2021).
+
+\bibitem{flash2022}
+T.~Dao, D.~Y.~Fu, S.~Ermon, A.~Rudra, C.~R\'e:
+FlashAttention: Fast and Memory-Efficient Exact Attention with IO-Awareness.
+In: Proc. NeurIPS (2022).
+
+\bibitem{zhang2025sparge}
+J.~Zhang et al.:
+SpargeAttn: Accurate Sparse Attention Accelerating Any Model Inference.
+arXiv:2502.18137 (2025). \VERIFY{first author and ICML 2025 version}
+
+\end{thebibliography}
+
+\end{document}
