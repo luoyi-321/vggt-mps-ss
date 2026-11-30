@@ -195,7 +195,13 @@ tests are within the same sequences (uniform+anchor comes from an earlier run, s
   was shared; compare times only within a run. shared:k6 and blaze:k6 have the same K/V cost.
 - Candidate claims for the analysis paper: (1) the reference frame must be in K/V; (2) one K/V set shared
   by all queries beats per-query neighbourhoods; (3) which other frames are chosen matters little.
-- Next: budget sweep (k = 3, 4, 8, 12) for shared vs blaze; CO3D bottle with depth (AbsRel); a paired
+- Budget sweep (2026-11-30, AUC@30 shared / blaze; time at S=48, dense 42.0 s):
+  k3 10.0 s: TA 32.8/24.7 (p=0.037), TUM 58.3/53.8, 7S 72.1/70.2, RE10K 66.5/68.8 (p=0.18);
+  k4 10.7 s: 34.4/31.5, 65.1/68.0 (p=0.86), 74.9/74.6, 69.4/69.1;
+  k8 13.4 s: 56.4/49.2 (p=0.034), 76.6/75.5, 80.0/78.7, 71.6/70.3;
+  k12 16.2 s: 60.6/56.4 (p=0.016), 85.1/82.1, 81.6/80.9, 72.3/71.2.
+  Shared >= blaze in 14/16, significant 3x (TartanAir), never significantly worse.
+- Old next-steps line (sweep done): CO3D bottle with depth (AbsRel); a paired
   test shared:k6 vs uniform+anchor with the earlier result files.
 
 ### Novelty re-check (2026-11-15): reference anchoring is NOT new

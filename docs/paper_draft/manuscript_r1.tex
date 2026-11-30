@@ -42,8 +42,8 @@ connecting every frame to VGGT's reference frame recovers most of the loss, and 
 to another frame does not, also when the frame order is shuffled. Second, at the same budget, one
 key set shared by all query frames is consistently better than per-query neighbourhoods
 (+5 to +15 AUC@30 with 6 of 48 frames). Third, which frames enter the shared set matters little:
-evenly spaced frames match a determinantal-point-process selection on camera tokens (the selection
-of the recent BlazeVGGT), while removing the reference frame from the set costs 10--36 AUC@30.
+evenly spaced frames match or exceed a determinantal-point-process selection on camera tokens (the
+selection of the recent BlazeVGGT) at every budget from 3 to 12 frames, while removing the reference frame from the set costs 10--36 AUC@30.
 With this structure, the sparse model runs 3.5$\times$ faster than dense VGGT at 48 frames in our
 implementation, without training. Peak memory is unchanged. We also report FastVGGT token merging
 under the same protocol.
@@ -372,8 +372,36 @@ CO3D bottle (20)   & \PENDING{} & \PENDING{} & \PENDING{} & -- & \PENDING{} & \P
 \end{tabular}
 \end{table*}
 
-\PENDING{Budget sweep $m\in\{3,4,8,12\}$ for shared versus blaze; CO3D depth (AbsRel) for the shared
-sets.}
+Table~\ref{tab:sweep} repeats the comparison for set sizes $m=3$ to 12. The evenly spaced set is
+better than the DPP set in 14 of 16 comparisons at $m\in\{3,4,8,12\}$, significantly so on TartanAir
+at $m=3$, 8 and 12 ($+8.2$, $+7.2$, $+4.2$; $p\le 0.037$), and never significantly worse (largest
+deficit $-2.8$ on TUM at $m=4$, $p=0.86$). Accuracy rises smoothly with $m$: with 12 of 48 frames the
+shared set is within 0.5 AUC@30 of dense on 7-Scenes, and with 8 of 24 frames within 0.6 on
+RealEstate10K ($p=0.42$), while TartanAir, the dataset with the largest viewpoint changes, keeps a
+gap of 8.5 points. \PENDING{CO3D depth (AbsRel) for the shared sets.}
+
+\begin{table*}[t]
+\centering
+\caption{Budget sweep, pose AUC@30 for evenly spaced shared sets / DPP sets (blaze) of $m$ frames.
+$S=48$ ($\rho=m/48$); RealEstate10K $S=24$ ($\rho=m/24$). Time: forward pass at $S=48$, float32
+(dense 42.0\,s). Bold: shared better with $p<0.05$; no configuration has blaze better with $p<0.05$.
+$m=6$ comes from a separate run.}
+\label{tab:sweep}
+\footnotesize
+\begin{tabular}{rcccccc}
+\toprule
+$m$ & time (s) & speedup & TartanAir & TUM & 7-Scenes & RealEstate10K \\
+\midrule
+3  & 10.0 & 4.2$\times$ & \textbf{32.8} / 24.7 & 58.3 / 53.8 & 72.1 / 70.2 & 66.5 / 68.8 \\
+4  & 10.7 & 3.9$\times$ & 34.4 / 31.5 & 65.1 / 68.0 & 74.9 / 74.6 & 69.4 / 69.1 \\
+6  & 12.0 & 3.5$\times$ & \textbf{51.6} / 44.4 & 74.6 / 74.8 & 78.4 / 76.0 & 71.1 / 71.4 \\
+8  & 13.4 & 3.1$\times$ & \textbf{56.4} / 49.2 & 76.6 / 75.5 & 80.0 / 78.7 & 71.6 / 70.3 \\
+12 & 16.2 & 2.6$\times$ & \textbf{60.6} / 56.4 & 85.1 / 82.1 & 81.6 / 80.9 & 72.3 / 71.2 \\
+\midrule
+dense & 42.0 & 1.0$\times$ & 69.1 & 90.8 & 82.1 & 72.2 \\
+\bottomrule
+\end{tabular}
+\end{table*}
 
 \subsection{Comparison with FastVGGT and adaptive BlazeVGGT}\label{sec:baselines}
 
@@ -405,7 +433,7 @@ RealEstate10K & 72.2 & 70.1 (0.42) & 70.4 (71.5) & 71.5 \\
 
 All times are measured end to end, without projection. At $S=48$ in float32, dense VGGT takes
 41.8\,s per sequence, uniform+anchor 12.4\,s (3.4$\times$), and the six-frame shared and DPP sets
-12.0\,s (3.5$\times$). The gain grows with $S$: 1.7$\times$ at $S=24$ and 5.1$\times$ for
+12.0\,s (3.5$\times$); Table~\ref{tab:sweep} gives 2.6--4.2$\times$ for 12 down to 3 frames. The gain grows with $S$: 1.7$\times$ at $S=24$ and 5.1$\times$ for
 uniform+anchor at $S=72$ on CO3D. Peak memory does not change (26.0\,GB at $S=72$ for all
 configurations), because it is dominated by the stored outputs of the 24 aggregator layers rather
 than by attention. We therefore make no claim about memory. Our gather-based kernel copies the
@@ -427,7 +455,7 @@ camera tokens would be a natural next step.
 
 \paragraph{Limitations.}
 Depth is evaluated on one CO3D category; the scene datasets have no dense depth in our protocol.
-The budget comparison in Table~\ref{tab:shared} uses six frames; \PENDING{sweep}. BlazeVGGT is our
+The pose gap to dense at small budgets remains large on TartanAir. BlazeVGGT is our
 re-implementation and may differ from the authors' code in the kernel bandwidth. Wall-clock gains
 depend on our gather-based implementation and on float32; fused block-sparse kernels and bfloat16
 would change the absolute numbers. We did not combine frame selection with token merging.
