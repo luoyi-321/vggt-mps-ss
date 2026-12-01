@@ -44,7 +44,7 @@ key set shared by all query frames is consistently better than per-query neighbo
 error on 20 of 20 sequences). Third, which frames enter the shared set matters little:
 evenly spaced frames match or exceed a determinantal-point-process selection on camera tokens (the
 selection of the recent BlazeVGGT) at every budget from 3 to 12 frames, while removing the reference frame from the set costs 10--54 AUC@30.
-On CO3D, a shared set of 6 out of 72 frames stays within 2.0 AUC@30 and 0.0011 AbsRel of dense VGGT
+On CO3D, a shared set of 6 frames out of up to 72 stays within 2.0 AUC@30 and 0.0011 AbsRel of dense VGGT
 while running 5.3$\times$ faster in our implementation (3.5$\times$ at 48 frames), without training. Peak memory is unchanged. We also report FastVGGT token merging
 under the same protocol.
 }
@@ -204,7 +204,7 @@ original model. Code and run scripts will be released.
 \section{Evaluation Protocol}\label{sec:protocol}
 
 \paragraph{Data.}
-CO3D~\cite{co3d2021} \emph{bottle}: 20 sequences with $S=72$ frames, with ground-truth depth and
+CO3D~\cite{co3d2021} \emph{bottle}: 20 sequences with $S\le72$ frames (16 have 72; the others 39, 53, 57 and 63; mean 68.2), with ground-truth depth and
 cameras. Scene datasets, pose only: TUM RGB-D~\cite{tum2012} (9 sequences), 7-Scenes~\cite{shotton2013}
 (20), RealEstate10K~\cite{re10k2018} (20, $S=24$) and TartanAir~\cite{tartanair2020} (20); $S=48$
 unless stated. Each sequence uses its first $S$ frames in file order; sequences are taken in
@@ -247,7 +247,7 @@ submission, therefore hides the main failure mode of sparse global attention.
 
 \begin{table}[t]
 \centering
-\caption{CO3D bottle, $S=72$, $k=3$, 19 sequences with pose ground truth. Time is the forward pass
+\caption{CO3D bottle, $S\le72$, $k=3$, 19 sequences with pose ground truth. Time is the forward pass
 (float32, A6000).}
 \label{tab:collapse}
 \begin{tabular}{lcccccc}
@@ -285,7 +285,7 @@ the middle anchor on every dataset (TUM 9/9, 7-Scenes 20/20, RealEstate10K 15/20
 
 \begin{table}[t]
 \centering
-\caption{Hub position, CO3D bottle, $S=72$, uniform base graph, 20 sequences. Left: input in
+\caption{Hub position, CO3D bottle, $S\le72$, uniform base graph, 20 sequences. Left: input in
 capture order. Right: input order shuffled (seed 0).}
 \label{tab:hub}
 \begin{tabular}{lccc|c}
@@ -304,7 +304,7 @@ dense                 & 99.0 & 94.3 & 81.2 & 82.0 \\
 \begin{table*}[t]
 \centering
 \caption{Pose AUC@30 on scene datasets, per-query graphs with $k=3$, $S=48$ (RealEstate10K $S=24$),
-and CO3D bottle ($S=72$; the anchored and unanchored CO3D graphs come from two runs on the same
+and CO3D bottle ($S\le72$; the anchored and unanchored CO3D graphs come from two runs on the same
 sequences, with dense AUC@30 84.8 and 81.2).}
 \label{tab:scenes}
 \footnotesize\setlength{\tabcolsep}{4pt}
@@ -359,7 +359,7 @@ RealEstate10K.
 \centering
 \caption{Shared versus per-query key sets, pose AUC@30, budget six frames ($\rho=0.125$;
 RealEstate10K 0.250). ``no frame 0'': the shared set shifted by half a spacing. $\Delta$:
-paired difference with permutation $p$ in brackets (shared:k6 wins 15/20, 5/9, 9/20, 9/20, 11/20). CO3D: $S=72$, $\rho=0.090$.}
+paired difference with permutation $p$ in brackets (shared:k6 wins 15/20, 5/9, 9/20, 9/20, 11/20). CO3D: $S\le72$, $\rho=0.090$ (mean of $6/S$).}
 \label{tab:shared}
 \footnotesize\setlength{\tabcolsep}{2.2pt}
 \begin{tabular}{lccccccc}
@@ -391,7 +391,7 @@ Removing frame~0 from the shared set costs 53.7 AUC@30 (0/20 sequences better) a
 
 \begin{table}[t]
 \centering
-\caption{CO3D bottle, $S=72$, 20 sequences: shared sets with depth. Time: forward pass, float32.}
+\caption{CO3D bottle, $S\le72$, 20 sequences: shared sets with depth. Time: forward pass, float32.}
 \label{tab:co3dshared}
 \footnotesize\setlength{\tabcolsep}{3pt}
 \begin{tabular}{lcccccc}
@@ -463,7 +463,7 @@ RealEstate10K & 72.2 & 70.1 (0.42) & 70.4 (71.5) & 71.5 \\
 All times are measured end to end, without projection. At $S=48$ in float32, dense VGGT takes
 41.8\,s per sequence, uniform+anchor 12.4\,s (3.4$\times$), and the six-frame shared and DPP sets
 12.0\,s (3.5$\times$); Table~\ref{tab:sweep} gives 2.6--4.2$\times$ for 12 down to 3 frames. The gain grows with $S$: 1.7$\times$ at $S=24$ and 5.1$\times$ for
-uniform+anchor and 5.3$\times$ for shared:k6 at $S=72$ on CO3D (135.9\,s to 25.5\,s). Peak memory does not change (26.0\,GB at $S=72$ for all
+uniform+anchor and 5.3$\times$ for shared:k6 on CO3D ($S\le72$) (135.9\,s to 25.5\,s). Peak memory does not change (26.0\,GB on CO3D for all
 configurations), because it is dominated by the stored outputs of the 24 aggregator layers rather
 than by attention. We therefore make no claim about memory. Our gather-based kernel copies the
 selected key and value blocks for every query frame; a shared key set needs only one copy per layer,
@@ -496,7 +496,7 @@ Training-free frame-level sparsification of VGGT's global attention keeps depth 
 unless the key set contains the reference frame. At a fixed budget, one key set shared by all query
 frames is better than per-query neighbourhoods, and evenly spaced frames are as good as a
 content-adaptive DPP selection. A fixed, shared, anchored set of six frames runs 3.5$\times$ faster than dense VGGT at 48 frames and
-5.3$\times$ at 72 frames, within 2 AUC@30 and 0.0011 AbsRel of dense on CO3D. We recommend that future sparsification methods for
+5.3$\times$ at up to 72 frames, within 2 AUC@30 and 0.0011 AbsRel of dense on CO3D. We recommend that future sparsification methods for
 reference-frame models report pose, state whether the reference frame is kept, and compare against
 this simple baseline.
 
