@@ -41,11 +41,12 @@ tests over sequences. Three findings emerge. First, every per-query neighbourhoo
 connecting every frame to VGGT's reference frame recovers most of the loss, and moving the same hub
 to another frame does not, also when the frame order is shuffled. Second, at the same budget, one
 key set shared by all query frames is consistently better than per-query neighbourhoods
-(+5 to +15 AUC@30 with 6 of 48 frames). Third, which frames enter the shared set matters little:
+(+5 to +15 AUC@30 with 6 of 48 frames on scene datasets; on CO3D +6.9 AUC@30 and lower depth
+error on 20 of 20 sequences). Third, which frames enter the shared set matters little:
 evenly spaced frames match or exceed a determinantal-point-process selection on camera tokens (the
-selection of the recent BlazeVGGT) at every budget from 3 to 12 frames, while removing the reference frame from the set costs 10--36 AUC@30.
-With this structure, the sparse model runs 3.5$\times$ faster than dense VGGT at 48 frames in our
-implementation, without training. Peak memory is unchanged. We also report FastVGGT token merging
+selection of the recent BlazeVGGT) at every budget from 3 to 12 frames, while removing the reference frame from the set costs 10--54 AUC@30.
+On CO3D, a shared set of 6 out of 72 frames stays within 2.0 AUC@30 and 0.0011 AbsRel of dense VGGT
+while running 5.3$\times$ faster in our implementation (3.5$\times$ at 48 frames), without training. Peak memory is unchanged. We also report FastVGGT token merging
 under the same protocol.
 }
 
@@ -343,12 +344,14 @@ propagation along the graph is therefore not the main cause of the remaining gap
 Table~\ref{tab:shared} compares per-query and shared key sets with six frames out of 48
 ($\rho=0.125$; 6 of 24 on RealEstate10K). The shared sets are better on every dataset: evenly
 spaced \emph{shared:k6} improves on uniform+anchor by 15.3, 11.7, 10.7 and 4.9 AUC@30 on TartanAir,
-TUM, 7-Scenes and RealEstate10K \PENDING{paired test with uniform+anchor in the same run}.
+TUM, 7-Scenes and RealEstate10K (separate runs on the same sequences). On CO3D, where both were run
+together, shared:k6 is better than uniform+anchor on all 20 sequences in pose ($+6.9$ AUC@30) and on
+16 in depth (AbsRel $-0.0026$), both $p<0.001$, with less budget ($\rho=0.090$ vs $0.099$).
 
 The DPP selection does not explain this gain. \emph{shared:k6} is never significantly worse than
 \emph{blaze:k6} and is better on TartanAir ($+7.3$, 15/20, $p=0.038$). The reference frame, in
 contrast, matters again: shifting the evenly spaced set by half a spacing, so that it no longer
-contains frame~0, costs 10.2--35.8 AUC@30 ($p\le 0.004$ on all datasets). Starting the DPP from the
+contains frame~0, costs 10.2--35.8 AUC@30 on the scene datasets and 53.7 on CO3D ($p\le 0.004$ on all datasets). Starting the DPP from the
 middle frame instead of frame~0 costs 18--28 points on TartanAir, TUM and 7-Scenes and 5 on
 RealEstate10K.
 
@@ -356,7 +359,7 @@ RealEstate10K.
 \centering
 \caption{Shared versus per-query key sets, pose AUC@30, budget six frames ($\rho=0.125$;
 RealEstate10K 0.250). ``no frame 0'': the shared set shifted by half a spacing. $\Delta$:
-paired difference with permutation $p$ in brackets (shared:k6 wins 15/20, 5/9, 9/20, 9/20).}
+paired difference with permutation $p$ in brackets (shared:k6 wins 15/20, 5/9, 9/20, 9/20, 11/20). CO3D: $S=72$, $\rho=0.090$.}
 \label{tab:shared}
 \footnotesize\setlength{\tabcolsep}{2.2pt}
 \begin{tabular}{lccccccc}
@@ -367,7 +370,7 @@ TartanAir (20)     & 69.1 & 36.3 & 44.4 & 26.0 & \textbf{51.6} & $+7.3$ (0.038) 
 TUM (9)            & 90.8 & 62.9 & 74.8 & 51.1 & 74.6 & $-0.2$ (0.96) & 44.8 \\
 7-Scenes (20)      & 82.1 & 67.7 & 76.0 & 47.7 & \textbf{78.4} & $+2.4$ (0.23) & 42.6 \\
 RealEstate10K (20) & 72.2 & 66.2 & 71.4 & 66.1 & 71.1 & $-0.3$ (0.67) & 53.7 \\
-CO3D bottle (20)   & \PENDING{} & \PENDING{} & \PENDING{} & -- & \PENDING{} & \PENDING{} & \PENDING{} \\
+CO3D bottle (20)   & 81.2 & 72.3 & 79.4 & -- & 79.1 & $-0.2$ (0.80) & 25.5 \\
 \bottomrule
 \end{tabular}
 \end{table*}
@@ -378,7 +381,33 @@ at $m=3$, 8 and 12 ($+8.2$, $+7.2$, $+4.2$; $p\le 0.037$), and never significant
 deficit $-2.8$ on TUM at $m=4$, $p=0.86$). Accuracy rises smoothly with $m$: with 12 of 48 frames the
 shared set is within 0.5 AUC@30 of dense on 7-Scenes, and with 8 of 24 frames within 0.6 on
 RealEstate10K ($p=0.42$), while TartanAir, the dataset with the largest viewpoint changes, keeps a
-gap of 8.5 points. \PENDING{CO3D depth (AbsRel) for the shared sets.}
+gap of 8.5 points.
+
+Depth follows the same pattern on CO3D (Table~\ref{tab:co3dshared}). The shared and DPP sets are
+indistinguishable in both pose and depth ($|\Delta\text{AbsRel}|\le 0.0001$, $p\ge 0.77$), and both
+are close to dense: shared:k9 is 1.3 AUC@30 and 0.0006 AbsRel from dense at 4.4$\times$ speed.
+Removing frame~0 from the shared set costs 53.7 AUC@30 (0/20 sequences better) and also worsens depth
+(AbsRel $+0.0026$, $p=0.009$).
+
+\begin{table}[t]
+\centering
+\caption{CO3D bottle, $S=72$, 20 sequences: shared sets with depth. Time: forward pass, float32.}
+\label{tab:co3dshared}
+\footnotesize\setlength{\tabcolsep}{3pt}
+\begin{tabular}{lcccccc}
+\toprule
+Config & Time (s) & $\rho$ & AbsRel & RRA@30 & RTA@30 & AUC@30 \\
+\midrule
+dense                  & 135.9 & 1.000 & 0.0218 & 99.0 & 94.3 & 81.2 \\
+uniform+anchor         &  27.4 & 0.099 & 0.0255 & 97.3 & 90.7 & 72.3 \\
+blaze:k6               &  25.5 & 0.090 & 0.0230 & 98.8 & 94.2 & 79.4 \\
+shared:k6              &  25.5 & 0.090 & 0.0229 & 98.5 & 93.6 & 79.1 \\
+shared:k6, no frame 0  &  25.5 & 0.090 & 0.0255 & 69.0 & 58.8 & 25.5 \\
+blaze:k9               &  30.7 & 0.135 & 0.0224 & 98.2 & 93.9 & 80.0 \\
+shared:k9              &  30.6 & 0.135 & 0.0224 & 98.4 & 93.9 & 79.9 \\
+\bottomrule
+\end{tabular}
+\end{table}
 
 \begin{table*}[t]
 \centering
@@ -434,7 +463,7 @@ RealEstate10K & 72.2 & 70.1 (0.42) & 70.4 (71.5) & 71.5 \\
 All times are measured end to end, without projection. At $S=48$ in float32, dense VGGT takes
 41.8\,s per sequence, uniform+anchor 12.4\,s (3.4$\times$), and the six-frame shared and DPP sets
 12.0\,s (3.5$\times$); Table~\ref{tab:sweep} gives 2.6--4.2$\times$ for 12 down to 3 frames. The gain grows with $S$: 1.7$\times$ at $S=24$ and 5.1$\times$ for
-uniform+anchor at $S=72$ on CO3D. Peak memory does not change (26.0\,GB at $S=72$ for all
+uniform+anchor and 5.3$\times$ for shared:k6 at $S=72$ on CO3D (135.9\,s to 25.5\,s). Peak memory does not change (26.0\,GB at $S=72$ for all
 configurations), because it is dominated by the stored outputs of the 24 aggregator layers rather
 than by attention. We therefore make no claim about memory. Our gather-based kernel copies the
 selected key and value blocks for every query frame; a shared key set needs only one copy per layer,
@@ -466,8 +495,8 @@ would change the absolute numbers. We did not combine frame selection with token
 Training-free frame-level sparsification of VGGT's global attention keeps depth but loses pose,
 unless the key set contains the reference frame. At a fixed budget, one key set shared by all query
 frames is better than per-query neighbourhoods, and evenly spaced frames are as good as a
-content-adaptive DPP selection. A fixed, shared, anchored set of six frames out of 48 runs
-3.5$\times$ faster than dense VGGT. We recommend that future sparsification methods for
+content-adaptive DPP selection. A fixed, shared, anchored set of six frames runs 3.5$\times$ faster than dense VGGT at 48 frames and
+5.3$\times$ at 72 frames, within 2 AUC@30 and 0.0011 AbsRel of dense on CO3D. We recommend that future sparsification methods for
 reference-frame models report pose, state whether the reference frame is kept, and compare against
 this simple baseline.
 

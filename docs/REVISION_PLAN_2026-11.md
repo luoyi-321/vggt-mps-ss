@@ -318,3 +318,19 @@ Next, in order (all with `+anchor` variants):
   Fix for now: restart the container. Permanent fix (host admin): `"exec-opts": ["native.cgroupdriver=cgroupfs"]`
   in `/etc/docker/daemon.json`.
 - Copy changed files with `COPYFILE_DISABLE=1 tar cf - <files> | ssh -p 23001 ubuntu@192.168.213.102 "cd ~/suvan/vggt-cosa && tar xf -"`.
+
+### CO3D bottle shared sets with depth (2026-12-01, S=72, 20 seq, `shared20_bottle.json`)
+
+| Config | Time | KV | AbsRel | AUC@30 |
+|---|---|---|---|---|
+| dense | 135.9 s | 1.000 | 0.0218 | 81.2 |
+| uniform+anchor | 27.4 s | 0.099 | 0.0255 | 72.3 |
+| blaze:k6 | 25.5 s | 0.090 | 0.0230 | 79.4 |
+| shared:k6 | 25.5 s | 0.090 | 0.0229 | 79.1 |
+| shared:k6+anchor@6 (no frame 0) | 25.5 s | 0.090 | 0.0255 | 25.5 |
+| blaze:k9 / shared:k9 | 30.7 s | 0.135 | 0.0224 | 80.0 / 79.9 |
+
+- shared:k6 vs uniform+anchor: AUC +6.9 (20/20), AbsRel -0.0026 (16/20), both p<0.001.
+- shared vs blaze: no difference (p >= 0.77) in pose and depth.
+- No frame 0: AUC -53.7 (0/20), AbsRel +0.0026 (p=0.009).
+- shared:k6 is 5.3x faster than dense, -2.0 AUC, +0.0011 AbsRel.
