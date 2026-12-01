@@ -207,8 +207,9 @@ original model. Code and run scripts will be released.
 CO3D~\cite{co3d2021} \emph{bottle}: 20 sequences with $S\le72$ frames (16 have 72; the others 39, 53, 57 and 63; mean 68.2), with ground-truth depth and
 cameras. Scene datasets, pose only: TUM RGB-D~\cite{tum2012} (9 sequences), 7-Scenes~\cite{shotton2013}
 (20), RealEstate10K~\cite{re10k2018} (20, $S=24$) and TartanAir~\cite{tartanair2020} (20); $S=48$
-unless stated. Each sequence uses its first $S$ frames in file order; sequences are taken in
-sorted order, interleaved across environments for TartanAir so that no environment dominates.
+unless stated. For CO3D we take $S$ frames evenly spaced over the sequence (all frames when the
+sequence is shorter); for the scene datasets, the first $S$ frames in file order. Sequences are
+taken in sorted order, interleaved across environments for TartanAir so that no environment dominates.
 \VERIFY{temporal stride used when the scene sequences were extracted}. Images are preprocessed as in VGGT (width 518, centre crop).
 
 \paragraph{Pose metrics.}
