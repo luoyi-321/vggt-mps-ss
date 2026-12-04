@@ -51,11 +51,19 @@ sys.path.insert(0, str(PROJECT_ROOT / "scripts"))
 # CO3D Dataset Helpers
 # ═══════════════════════════════════════════════════════════════
 
-def find_co3d_sequences(co3d_dir: Path, max_sequences: int = 0) -> List[Path]:
-    """Find all valid CO3D sequences (directories containing an images/ subfolder)."""
+def find_co3d_sequences(co3d_dir: Path, max_sequences: int = 0, min_frames: int = 0) -> List[Path]:
+    """Find valid CO3D sequences (directories with an images/ subfolder), in sorted order.
+
+    ``min_frames`` skips sequences with fewer images, so that every sequence
+    gives the requested number of views.
+    """
     sequences = []
     for d in sorted(co3d_dir.iterdir()):
         if d.is_dir() and (d / "images").is_dir():
+            if min_frames > 0:
+                n = sum(1 for p in (d / "images").iterdir() if p.suffix.lower() in (".jpg", ".png"))
+                if n < min_frames:
+                    continue
             sequences.append(d)
     if max_sequences > 0:
         sequences = sequences[:max_sequences]
@@ -1008,6 +1016,7 @@ def run_multi_sequence_ablation(
     max_sequences: int = 5,
     num_views: int = 4,
     output_file: Optional[Path] = None,
+    min_frames: int = 0,
     **kwargs,
 ) -> Dict[str, Any]:
     """
@@ -1017,7 +1026,7 @@ def run_multi_sequence_ablation(
     an existing ``output_file`` are skipped, so a crashed run can be resumed by
     rerunning the same command.
     """
-    sequences = find_co3d_sequences(co3d_dir, max_sequences)
+    sequences = find_co3d_sequences(co3d_dir, max_sequences, min_frames)
     if not sequences:
         print(f"❌ No CO3D sequences found in {co3d_dir}")
         sys.exit(1)
@@ -1316,6 +1325,10 @@ def main():
         "--max-sequences", type=int, default=5,
         help="Max sequences for --multi-sequence (default: 5)",
     )
+    parser.add_argument(
+        "--min-frames", type=int, default=0,
+        help="With --multi-sequence, skip CO3D sequences with fewer images (default: 0 = keep all)",
+    )
 
     # ── Legacy / fallback ──────────────────────────────────────
     parser.add_argument(
@@ -1459,6 +1472,7 @@ def main():
                 ablation_funcs[args.ablation],
                 co3d_dir=co3d_dir,
                 max_sequences=args.max_sequences,
+                min_frames=args.min_frames,
                 num_views=args.num_views,
                 output_file=args.output,
                 **extra_kwargs[args.ablation],
