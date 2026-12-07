@@ -44,8 +44,8 @@ key set shared by all query frames is consistently better than per-query neighbo
 error on 20 of 20 sequences). Third, which frames enter the shared set matters little:
 evenly spaced frames match or exceed a determinantal-point-process selection on camera tokens (the
 selection of the recent BlazeVGGT) at every budget from 3 to 12 frames, while removing the reference frame from the set costs 10--54 AUC@30.
-On CO3D, a shared set of 6 frames out of up to 72 stays within 2.0 AUC@30 and 0.0011 AbsRel of dense VGGT
-while running 5.3$\times$ faster in our implementation (3.5$\times$ at 48 frames), without training. Peak memory is unchanged. We also report FastVGGT token merging
+On three CO3D categories, a shared set of 6 out of 72 frames stays within 1.3--2.7 AUC@30 and
+0.0003--0.0029 AbsRel of dense VGGT while running 5.2--5.3$\times$ faster in our implementation (3.5$\times$ at 48 frames), without training. Peak memory is unchanged. We also report FastVGGT token merging
 under the same protocol.
 }
 
@@ -397,12 +397,15 @@ shared:k6 is better than uniform+anchor in pose ($+5.5$ AUC@30, 18/20, $p<0.001$
 (AbsRel $-0.0007$, 15/20, $p=0.001$), indistinguishable from blaze:k6 ($+0.6$, $p=0.19$; AbsRel
 $-0.0001$, $p=0.47$), and 1.3 AUC@30 and 0.0003 AbsRel ($p=0.20$) from dense at 5.3$\times$ speed.
 Without frame~0 the same set loses 46.5 AUC@30 (18/20) and 0.0033 AbsRel (19/20), both $p<0.001$.
-\PENDING{tv paired statistics}.
+On tv the picture is the same: shared:k6 beats uniform+anchor ($+5.0$ AUC@30, 17/20; AbsRel
+$-0.0022$, 17/20; both $p\le 0.003$), matches blaze:k6 ($+0.8$, $p=0.23$; AbsRel $-0.0001$,
+$p=0.93$), and loses 53.3 AUC@30 and 0.0070 AbsRel without frame~0 ($p<0.001$). Here the
+six-frame set stays 2.7 AUC@30 and 0.0029 AbsRel from dense ($p\le 0.001$) at 5.2$\times$ speed.
 
 \begin{table}[t]
 \centering
 \caption{Two more CO3D categories, 20 sequences each, $S=72$, six-frame sets ($\rho=0.083$).
-Time: forward pass, float32.}
+Time: forward pass, float32 (hotdog; tv: dense 119.2\,s, shared:k6 23.0\,s).}
 \label{tab:co3dcats}
 \footnotesize\setlength{\tabcolsep}{3pt}
 \begin{tabular}{lccccc}
@@ -411,11 +414,11 @@ Time: forward pass, float32.}
 \cmidrule(lr){2-4}\cmidrule(lr){5-6}
 Config & Time (s) & AbsRel & AUC@30 & AbsRel & AUC@30 \\
 \midrule
-dense                 & 111.9 & 0.0096 & 73.8 & 0.0230 & \PENDING{} \\
-uniform+anchor        &  22.3 & 0.0106 & 67.0 & 0.0282 & \PENDING{} \\
-blaze:k6              &  21.2 & 0.0100 & 71.9 & 0.0260 & \PENDING{} \\
-shared:k6             &  21.1 & 0.0099 & 72.5 & 0.0259 & \PENDING{} \\
-shared:k6, no frame 0 &  21.1 & 0.0133 & 25.9 & 0.0329 & \PENDING{} \\
+dense                 & 111.9 & 0.0096 & 73.8 & 0.0230 & 83.0 \\
+uniform+anchor        &  22.3 & 0.0106 & 67.0 & 0.0282 & 75.3 \\
+blaze:k6              &  21.2 & 0.0100 & 71.9 & 0.0260 & 79.5 \\
+shared:k6             &  21.1 & 0.0099 & 72.5 & 0.0259 & 80.3 \\
+shared:k6, no frame 0 &  21.1 & 0.0133 & 25.9 & 0.0329 & 27.0 \\
 \bottomrule
 \end{tabular}
 \end{table}
@@ -494,7 +497,7 @@ RealEstate10K & 72.2 & 70.1 (0.42) & 70.4 (71.5) & 71.5 \\
 All times are measured end to end, without projection. At $S=48$ in float32, dense VGGT takes
 41.8\,s per sequence, uniform+anchor 12.4\,s (3.4$\times$), and the six-frame shared and DPP sets
 12.0\,s (3.5$\times$); Table~\ref{tab:sweep} gives 2.6--4.2$\times$ for 12 down to 3 frames. The gain grows with $S$: 1.7$\times$ at $S=24$ and 5.1$\times$ for
-uniform+anchor and 5.3$\times$ for shared:k6 on CO3D ($S\le72$) (135.9\,s to 25.5\,s on bottle; 111.9\,s to 21.1\,s on hotdog). Peak memory does not change (26.0\,GB on CO3D for all
+uniform+anchor and 5.3$\times$ for shared:k6 on CO3D ($S\le72$) (135.9\,s to 25.5\,s on bottle, 111.9\,s to 21.1\,s on hotdog; 5.2$\times$ on tv). Peak memory does not change (26.0\,GB on CO3D for all
 configurations), because it is dominated by the stored outputs of the 24 aggregator layers rather
 than by attention. We therefore make no claim about memory. Our gather-based kernel copies the
 selected key and value blocks for every query frame; a shared key set needs only one copy per layer,
@@ -527,7 +530,7 @@ Training-free frame-level sparsification of VGGT's global attention keeps depth 
 unless the key set contains the reference frame. At a fixed budget, one key set shared by all query
 frames is better than per-query neighbourhoods, and evenly spaced frames are as good as a
 content-adaptive DPP selection. A fixed, shared, anchored set of six frames runs 3.5$\times$ faster than dense VGGT at 48 frames and
-5.3$\times$ at up to 72 frames, within 2 AUC@30 and 0.0011 AbsRel of dense on CO3D. We recommend that future sparsification methods for
+5.2--5.3$\times$ at 72 frames, within 1.3--2.7 AUC@30 and 0.0003--0.0029 AbsRel of dense on three CO3D categories. We recommend that future sparsification methods for
 reference-frame models report pose, state whether the reference frame is kept, and compare against
 this simple baseline.
 

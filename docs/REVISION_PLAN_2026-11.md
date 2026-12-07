@@ -357,5 +357,17 @@ hotdog (20 seq, all 72 frames):
 - shared:k6 vs no frame 0: -0.0033 (19/20), +46.5 (18/20), both p<0.001.
 - shared:k6 vs dense: +0.0003 (p=0.20), -1.3 AUC (p<0.001). 5.3x faster.
 
-tv (S=72): AbsRel dense 0.0230, uniform+anchor 0.0282, blaze 0.0260, shared 0.0259,
-no frame 0 0.0329; shared:k6 5.2x faster. Paired stats pending.
+tv (20 seq, all 72 frames):
+
+| Config | Time | AbsRel | AUC@30 |
+|---|---|---|---|
+| dense | 119.2 s | 0.0230 | 83.0 |
+| uniform+anchor | 23.7 s | 0.0282 | 75.3 |
+| blaze:k6 | 22.4 s | 0.0260 | 79.5 |
+| shared:k6 | 23.0 s | 0.0259 | 80.3 |
+| shared:k6+anchor@6 (no frame 0) | 22.7 s | 0.0329 | 27.0 |
+
+- shared:k6 vs uniform+anchor: AbsRel -0.0022 (17/20, p=0.003), AUC +5.0 (17/20, p<0.001).
+- shared:k6 vs blaze:k6: -0.0001 (p=0.93), +0.8 (p=0.23).
+- shared:k6 vs no frame 0: -0.0070 (18/20), +53.3 (19/20), both p<0.001.
+- shared:k6 vs dense: +0.0029 (p=0.001), -2.7 AUC (p<0.001). 5.2x faster.
