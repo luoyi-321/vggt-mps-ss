@@ -208,9 +208,10 @@ CO3D~\cite{co3d2021} \emph{bottle}: 20 sequences with $S\le72$ frames (16 have 7
 cameras. Scene datasets, pose only: TUM RGB-D~\cite{tum2012} (9 sequences), 7-Scenes~\cite{shotton2013}
 (20), RealEstate10K~\cite{re10k2018} (20, $S=24$) and TartanAir~\cite{tartanair2020} (20); $S=48$
 unless stated. For CO3D we take $S$ frames evenly spaced over the sequence (all frames when the
-sequence is shorter); for the scene datasets, the first $S$ frames in file order. Sequences are
-taken in sorted order, interleaved across environments for TartanAir so that no environment dominates.
-\VERIFY{temporal stride used when the scene sequences were extracted}. Images are preprocessed as in VGGT (width 518, centre crop).
+sequence is shorter). Each scene sequence is a clip of exactly $S$ frames in temporal order, all of
+which are used; RealEstate10K frames are 0.3\,s apart. Sequences are taken in sorted order,
+interleaved across environments for TartanAir so that no environment dominates.
+\VERIFY{temporal stride of the TUM, 7-Scenes and TartanAir clips}. Images are preprocessed as in VGGT (width 518, centre crop).
 
 \paragraph{Pose metrics.}
 For every frame pair we compute the relative rotation error and the angle between relative
