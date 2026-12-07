@@ -390,6 +390,36 @@ are close to dense: shared:k9 is 1.3 AUC@30 and 0.0006 AbsRel from dense at 4.4$
 Removing frame~0 from the shared set costs 53.7 AUC@30 (0/20 sequences better) and also worsens depth
 (AbsRel $+0.0026$, $p=0.009$).
 
+The bottle is rotationally symmetric, so we repeat the comparison on two more CO3D categories,
+\emph{hotdog} and \emph{tv}, with the first 20 sequences of at least 72 frames in each, all at
+$S=72$ ($\rho=0.083$; Table~\ref{tab:co3dcats}). On hotdog the ordering is the same as on bottle.
+shared:k6 is better than uniform+anchor in pose ($+5.5$ AUC@30, 18/20, $p<0.001$) and depth
+(AbsRel $-0.0007$, 15/20, $p=0.001$), indistinguishable from blaze:k6 ($+0.6$, $p=0.19$; AbsRel
+$-0.0001$, $p=0.47$), and 1.3 AUC@30 and 0.0003 AbsRel ($p=0.20$) from dense at 5.3$\times$ speed.
+Without frame~0 the same set loses 46.5 AUC@30 (18/20) and 0.0033 AbsRel (19/20), both $p<0.001$.
+\PENDING{tv paired statistics}.
+
+\begin{table}[t]
+\centering
+\caption{Two more CO3D categories, 20 sequences each, $S=72$, six-frame sets ($\rho=0.083$).
+Time: forward pass, float32.}
+\label{tab:co3dcats}
+\footnotesize\setlength{\tabcolsep}{3pt}
+\begin{tabular}{lccccc}
+\toprule
+ & \multicolumn{3}{c}{hotdog} & \multicolumn{2}{c}{tv} \\
+\cmidrule(lr){2-4}\cmidrule(lr){5-6}
+Config & Time (s) & AbsRel & AUC@30 & AbsRel & AUC@30 \\
+\midrule
+dense                 & 111.9 & 0.0096 & 73.8 & 0.0230 & \PENDING{} \\
+uniform+anchor        &  22.3 & 0.0106 & 67.0 & 0.0282 & \PENDING{} \\
+blaze:k6              &  21.2 & 0.0100 & 71.9 & 0.0260 & \PENDING{} \\
+shared:k6             &  21.1 & 0.0099 & 72.5 & 0.0259 & \PENDING{} \\
+shared:k6, no frame 0 &  21.1 & 0.0133 & 25.9 & 0.0329 & \PENDING{} \\
+\bottomrule
+\end{tabular}
+\end{table}
+
 \begin{table}[t]
 \centering
 \caption{CO3D bottle, $S\le72$, 20 sequences: shared sets with depth. Time: forward pass, float32.}
@@ -464,7 +494,7 @@ RealEstate10K & 72.2 & 70.1 (0.42) & 70.4 (71.5) & 71.5 \\
 All times are measured end to end, without projection. At $S=48$ in float32, dense VGGT takes
 41.8\,s per sequence, uniform+anchor 12.4\,s (3.4$\times$), and the six-frame shared and DPP sets
 12.0\,s (3.5$\times$); Table~\ref{tab:sweep} gives 2.6--4.2$\times$ for 12 down to 3 frames. The gain grows with $S$: 1.7$\times$ at $S=24$ and 5.1$\times$ for
-uniform+anchor and 5.3$\times$ for shared:k6 on CO3D ($S\le72$) (135.9\,s to 25.5\,s). Peak memory does not change (26.0\,GB on CO3D for all
+uniform+anchor and 5.3$\times$ for shared:k6 on CO3D ($S\le72$) (135.9\,s to 25.5\,s on bottle; 111.9\,s to 21.1\,s on hotdog). Peak memory does not change (26.0\,GB on CO3D for all
 configurations), because it is dominated by the stored outputs of the 24 aggregator layers rather
 than by attention. We therefore make no claim about memory. Our gather-based kernel copies the
 selected key and value blocks for every query frame; a shared key set needs only one copy per layer,
@@ -484,7 +514,7 @@ the remaining error---but they do not prove it, and an analysis of attention map
 camera tokens would be a natural next step.
 
 \paragraph{Limitations.}
-Depth is evaluated on one CO3D category; the scene datasets have no dense depth in our protocol.
+Depth is evaluated on three CO3D object categories; the scene datasets have no dense depth in our protocol.
 The pose gap to dense at small budgets remains large on TartanAir. BlazeVGGT is our
 re-implementation and may differ from the authors' code in the kernel bandwidth. Wall-clock gains
 depend on our gather-based implementation and on float32; fused block-sparse kernels and bfloat16

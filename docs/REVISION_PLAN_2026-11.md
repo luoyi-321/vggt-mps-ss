@@ -334,3 +334,28 @@ Next, in order (all with `+anchor` variants):
 - shared vs blaze: no difference (p >= 0.77) in pose and depth.
 - No frame 0: AUC -53.7 (0/20), AbsRel +0.0026 (p=0.009).
 - shared:k6 is 5.3x faster than dense, -2.0 AUC, +0.0011 AbsRel.
+
+### More CO3D categories (2026-12-07, S=72, `--min-frames 72`, `shared20m_<cat>.json`)
+
+The first 20 hotdog/tv sequences in sorted order include 5-27 frame sequences (mean S about 24,
+rho 0.25), so the runs use `--min-frames 72`. The earlier `shared20_hotdog/tv.json` runs are not
+used: short sequences, and some ran while a second job shared the GPU (OOM skips).
+skateboard is not on the server.
+
+hotdog (20 seq, all 72 frames):
+
+| Config | Time | AbsRel | AUC@30 |
+|---|---|---|---|
+| dense | 111.9 s | 0.0096 | 73.8 |
+| uniform+anchor | 22.3 s | 0.0106 | 67.0 |
+| blaze:k6 | 21.2 s | 0.0100 | 71.9 |
+| shared:k6 | 21.1 s | 0.0099 | 72.5 |
+| shared:k6+anchor@6 (no frame 0) | 21.1 s | 0.0133 | 25.9 |
+
+- shared:k6 vs uniform+anchor: AbsRel -0.0007 (15/20, p=0.001), AUC +5.5 (18/20, p<0.001).
+- shared:k6 vs blaze:k6: -0.0001 (p=0.47), +0.6 (p=0.19).
+- shared:k6 vs no frame 0: -0.0033 (19/20), +46.5 (18/20), both p<0.001.
+- shared:k6 vs dense: +0.0003 (p=0.20), -1.3 AUC (p<0.001). 5.3x faster.
+
+tv (S=72): AbsRel dense 0.0230, uniform+anchor 0.0282, blaze 0.0260, shared 0.0259,
+no frame 0 0.0329; shared:k6 5.2x faster. Paired stats pending.
