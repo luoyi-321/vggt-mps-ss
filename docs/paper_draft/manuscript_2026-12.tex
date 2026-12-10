@@ -63,7 +63,7 @@ of all $S$ images. With about $P=1{,}374$ tokens per frame, each global layer at
 tokens, and its cost grows as $S^2P^2$. This quadratic term dominates the run time once $S$
 reaches a few dozen frames.
 
-A natural remedy, and the one taken in our original submission, is to let each frame attend only
+A natural remedy is to let each frame attend only
 to a few related frames, for example its nearest neighbours in an appearance descriptor space.
 Several training-free variants of this idea have since appeared: block-sparse global
 attention~\cite{blocksparse2025}, token merging that keeps the first frame intact~\cite{fastvggt2025},
@@ -95,10 +95,9 @@ The resulting configuration---a fixed, shared, evenly spaced key set that contai
 frame---needs no descriptor, no per-layer selection and no training, and it is
 3.5$\times$ faster than dense VGGT at 48 frames with our gather-based implementation.
 
-Compared with the original submission, the claim has changed. We no longer claim that
-DINOv2-based covisibility is the right graph; our own controls show that it is the worst one for
-pose. We report measured key/value fractions and wall-clock times only, and no projected
-speedups.
+Notably, the intuitive choice of neighbours by appearance similarity (covisibility) is the worst
+graph for pose in all our experiments. We report measured key/value fractions and wall-clock times
+only, and no projected speedups.
 
 %% ---------------------------------------------------------------------------
 \section{Related Work}\label{sec:related}
@@ -133,79 +132,233 @@ complementary to the patterns studied here.
 %% ---------------------------------------------------------------------------
 \section{Frame-Level Sparse Global Attention}\label{sec:method}
 
-\subsection{Setting}
-Let $X\in\mathbb{R}^{S\times P\times C}$ be the tokens entering a global attention layer of VGGT.
-Dense global attention computes, for every frame $i$,
-\begin{equation}
-O_i = \mathrm{softmax}\!\left(\frac{Q_i K^\top}{\sqrt{d}}\right) V,
-\end{equation}
-where $Q_i\in\mathbb{R}^{P\times d}$ are the queries of frame $i$ and $K,V\in\mathbb{R}^{SP\times d}$
-are the keys and values of all frames. Frame-level sparse attention replaces $K,V$ by the rows of a
-key set $\mathcal{N}(i)\subseteq\{0,\dots,S-1\}$:
-\begin{equation}
-O_i = \mathrm{softmax}\!\left(\frac{Q_i K_{\mathcal{N}(i)}^\top}{\sqrt{d}}\right) V_{\mathcal{N}(i)}.
-\end{equation}
-All queries are kept, the frame-wise attention layers are unchanged, and the rule is applied in all
-24 global layers. No weight is changed. We report the \emph{key/value fraction}
-\begin{equation}
-\rho = \frac{1}{S^2}\sum_{i=0}^{S-1} |\mathcal{N}(i)|,
-\end{equation}
-computed from the mask actually used in the forward pass (averaged over layers when the mask changes
-per layer). This replaces the closed-form sparsity estimate of the original submission, which did
-not account for symmetric closure correctly.
+This section first summarises the parts of VGGT that a sparse global attention touches
+(Section~\ref{sec:vggt}), then defines frame-level sparsity and its budget
+(Section~\ref{sec:sparse}), and finally describes the key-set rules we compare and the controls that
+separate their effects (Sections~\ref{sec:design}--\ref{sec:controls}).
 
-\subsection{Per-query graphs}
-A per-query graph gives each frame $i$ its own neighbours $G(i)$ with $|G(i)|=k$, and
-$\mathcal{N}(i)=\{i\}\cup G(i)\cup\{j: i\in G(j)\}$ after symmetric closure. We use $k=3$:
-\begin{itemize}
-\item \emph{covisibility}: the $k$ frames with the highest cosine similarity of DINOv2~\cite{dinov2}
-CLS tokens (the original CoSA graph);
-\item \emph{temporal}: the $k$ nearest frames in input order;
-\item \emph{uniform}: offsets $\lfloor jS/(k+1)\rfloor$, $j=1,\dots,k$, modulo $S$;
-\item \emph{random}: $k$ frames drawn uniformly (fixed seed);
-\item \emph{bridge:$b$}: $k-b$ most similar frames plus $b$ frames spread over the sequence.
-\end{itemize}
-The suffix \emph{+anchor} adds frame~0 to every key set and every frame to frame~0's key set
-($\approx 2/S$ extra budget); \emph{+anchor@mid} uses frame $\lfloor S/2\rfloor$ instead.
-Note that \emph{uniform} with $k=3$ is disconnected: all offsets are multiples of $S/4$, so it
-splits into $S/4$ components of four frames.
+\subsection{VGGT and its reference frame}\label{sec:vggt}
 
-\subsection{Shared key sets}
-A shared key set uses the same $\mathcal{N}(i)=A$ for every query frame. We compare two rules with
-$|A|=m$:
+VGGT~\cite{vggt2025} takes $S$ images of $518\times518$ pixels. A DINOv2~\cite{dinov2} encoder splits
+each image into $37\times37$ patches of $14\times14$ pixels and embeds them in $C=1024$ dimensions.
+Each frame then receives one camera token and four register tokens, so a frame is a block of
+$P=1+4+1369=1374$ tokens. The aggregator stacks 24 pairs of attention blocks. A \emph{frame-wise}
+block attends within each frame separately (cost $S\cdot P^2$); a \emph{global} block flattens the
+$S\times P$ tokens of all frames into one sequence and attends over all of them (cost $S^2P^2$). Both
+blocks use 16 heads of dimension $d=64$, QK normalisation, and a 2D rotary position embedding
+(RoPE) of the patch position inside the image. The camera and register tokens get position zero.
+
+Two details of this design matter for sparsification.
+
+\paragraph{The reference frame is marked by its tokens, not by its position.}
+The camera and register tokens are learned, with one set reserved for the first input frame and a
+second set shared by all other frames. The camera head reads the camera tokens of the last layer and
+predicts every camera relative to frame~0, which defines the world coordinate system of the output.
+The depth and point heads (DPT, reading layers 4, 11, 17 and 23) predict per-frame maps in the
+camera frame of each image. RoPE encodes only positions within an image, so the global attention
+has no notion of frame index or temporal order. The only thing that distinguishes frame~0 inside a
+global layer is the content of its tokens, which, through the frame-wise blocks, carry the information of its own
+camera and register tokens. A frame can therefore learn where it lies in the output coordinate system only through
+attention, directly or through other frames, to the tokens of frame~0.
+
+\paragraph{Depth and pose need different information.}
+Depth is predicted per frame in its own camera frame. It can benefit from other views, but it does
+not need to be expressed in a common coordinate system. A camera pose is by definition a relation
+to frame~0. We therefore expect a sparse pattern to harm pose more than depth, and pose to depend
+on how information from frame~0 reaches every other frame. We evaluate both.
+
+\subsection{Frame-level sparse global attention}\label{sec:sparse}
+
+Let $X\in\mathbb{R}^{S\times P\times C}$ be the tokens entering a global block, and let
+$Q_i,K_i,V_i\in\mathbb{R}^{P\times d}$ be the queries, keys and values of frame $i$ for one head,
+after QK normalisation and RoPE. Dense global attention computes
+\begin{equation}
+O_i = \mathrm{softmax}\!\left(\frac{Q_i K^\top}{\sqrt{d}}\right) V,\qquad
+K=[K_0;\dots;K_{S-1}],\; V=[V_0;\dots;V_{S-1}],
+\end{equation}
+for every frame $i$. Frame-level sparse attention keeps all queries and restricts the keys and
+values of frame $i$ to a key set $\mathcal{N}(i)\subseteq\{0,\dots,S-1\}$:
+\begin{equation}
+O_i = \mathrm{softmax}\!\left(\frac{Q_i K_{\mathcal{N}(i)}^\top}{\sqrt{d}}\right) V_{\mathcal{N}(i)},
+\qquad K_{\mathcal{N}(i)} = [K_j]_{j\in\mathcal{N}(i)}.
+\end{equation}
+The unit of selection is a whole frame: either all $P$ tokens of frame $j$, including its camera and
+register tokens, are visible to frame $i$, or none are. The softmax is renormalised over the kept
+keys, so the result equals dense attention with the logits of the removed frames set to
+$-\infty$. Because RoPE depends only on the position inside an image, removing frames does not
+change the positional encoding of the frames that are kept. The frame-wise blocks, the MLPs and the
+heads are unchanged, no weight is modified, and the same rule is applied in all 24 global blocks.
+
+\paragraph{Budget.}
+The attention cost of one global block is proportional to the number of query--key frame pairs.
+We report the \emph{key/value fraction}
+\begin{equation}
+\rho = \frac{1}{S^2}\sum_{i=0}^{S-1} |\mathcal{N}(i)| ,
+\end{equation}
+so that the attention FLOPs of a global block are $\rho$ times those of dense attention. $\rho$ is
+measured from the mask used in the forward pass and averaged over the 24 global blocks when the key
+set changes between blocks. For a set of $m$ frames shared by all queries, $\rho=m/S$. The end-to-end
+speedup is smaller than $1/\rho$, because the frame-wise blocks, the MLPs, the QKV projections and
+the heads keep their cost.
+
+\subsection{Three design axes}\label{sec:design}
+
+The training-free sparsification methods discussed in Section~\ref{sec:related} differ in three
+choices, which we vary separately:
+\begin{enumerate}
+\item \textbf{Per-query or shared.} Every frame may have its own key set (a graph over frames), or
+all frames may attend to the same set $A$, $\mathcal{N}(i)=A$.
+\item \textbf{Reference frame.} The key set may or may not contain frame~0.
+\item \textbf{Selection of the other frames.} By appearance similarity, by temporal order, by
+index (evenly spaced), at random, or by a content-adaptive DPP on camera tokens.
+\end{enumerate}
+Table~\ref{tab:configs} lists all configurations along these axes.
+
+\begin{table*}[t]
+\centering
+\caption{Key-set rules compared in this paper. $k$: neighbours per frame of a per-query graph
+before symmetric closure; $m$: size of a shared set. $\rho$ is measured; the values are typical for
+$k=3$, $m=6$ and $S=48$.}
+\label{tab:configs}
+\footnotesize\setlength{\tabcolsep}{2.5pt}
+\begin{tabular}{llcccc}
+\toprule
+Name & Selection of the other frames & Shared & Frame 0 & Per layer & $\rho$ \\
+\midrule
+dense                 & all frames                                   & --  & yes & no  & 1 \\
+covisibility          & top-$k$ DINOv2 CLS similarity & no  & no  & no  & $\approx0.07$ \\
+temporal              & $k$ nearest frames in input order             & no  & no  & no  & $\approx0.08$ \\
+uniform               & $k$ evenly spaced circular offsets            & no  & no  & no  & $\approx0.08$ \\
+random                & $k$ random frames                             & no  & no  & no  & $\approx0.10$ \\
+bridge:$b$            & $k-b$ most similar + $b$ long-range frames     & no  & no  & no  & $\approx0.07$ \\
+\textit{graph}+anchor & plus frame 0 in both directions     & no  & yes & no  & $+\approx 2/S$ \\
+\textit{graph}+anchor@mid & as above, hub on frame $\lfloor S/2\rfloor$ & no & no & no & $+\approx 2/S$ \\
+shared:k$m$           & $m$ evenly spaced frames from frame 0          & yes & yes & no  & $m/S$ \\
+shared:k$m$, shifted  & as above, shifted by half a spacing & yes & no & no & $m/S$ \\
+blaze:k$m$            & greedy DPP on camera tokens, from frame 0 & yes & yes & yes & $m/S$ \\
+blaze:k$m$ start mid  & greedy DPP from frame $\lfloor S/2\rfloor$ & yes & no$^\ast$ & yes & $m/S$ \\
+\bottomrule
+\end{tabular}
+\begin{tablenotes}\footnotesize
+\item $^\ast$ Frame 0 is selected only if the DPP picks it.
+\end{tablenotes}
+\end{table*}
+
+\subsection{Per-query graphs}\label{sec:perquery}
+A per-query graph gives each frame $i$ a neighbour set $G(i)$ with $|G(i)|=k$. We make it symmetric
+and self-inclusive,
+\begin{equation}
+\mathcal{N}(i)=\{i\}\cup G(i)\cup\{j: i\in G(j)\},
+\end{equation}
+so that if frame $i$ reads frame $j$, frame $j$ also reads frame $i$. Symmetric closure makes the
+degree vary between frames, which is why $\rho$ is measured rather than set to $(k+1)/S$. The graph
+is built once per sequence, before the first global block, and used in all 24 blocks. We use $k=3$
+and the following rules:
 \begin{itemize}
-\item \emph{shared:k$m$}: the evenly spaced frames $A=\{(s+\lfloor jS/m\rfloor)\bmod S: j=0,\dots,m-1\}$,
-fixed for all layers. With start $s=0$ the set contains the reference frame; we also shift $s$ by
-half a spacing so that it does not.
-\item \emph{blaze:k$m$}: our re-implementation of BlazeVGGT's selection~\cite{blazevggt2026}. At the
-input of each global layer, the camera tokens of all frames are centred and $\ell_2$-normalised, a
-kernel $L_{ij}=\exp(-d_{ij}/\sigma)$ is built on their cosine distance with $\sigma$ the median
-off-diagonal distance, and greedy DPP MAP inference starting from frame~0 picks $m$ frames. With a
-residual threshold $\varepsilon=0.2$ instead of a fixed $m$ (\emph{blaze}), the budget adapts to the
-sequence. The official code was not available; the bandwidth rule is our choice where the paper is
-not specific.
+\item \emph{covisibility}: the $k$ frames with the highest cosine similarity of the DINOv2 CLS
+tokens that VGGT's own encoder already computes, so the graph costs no extra network
+evaluation. Similar appearance is a common proxy for overlapping views.
+\item \emph{temporal}: the $k$ nearest frames in input order ($+1,-1,+2,\dots$), with extra
+neighbours taken from the open side at the ends of the sequence.
+\item \emph{uniform}: the frames at circular offsets $\lfloor jS/(k+1)\rfloor$, $j=1,\dots,k$. This
+rule ignores content and spreads the neighbours over the sequence. With $k=3$ and $S$ divisible by
+4 all offsets are multiples of $S/4$, so the graph splits into $S/4$ disconnected groups of four
+frames; we keep it because its anchored version is the strongest per-query graph.
+\item \emph{random}: $k$ frames drawn uniformly without replacement with a fixed seed; the result
+is connected with high probability.
+\item \emph{bridge:$b$}: the $k-b$ most similar frames plus $b$ frames at circular offsets close to
+$jS/(b+1)$, a compromise between covisibility and coverage.
 \end{itemize}
-A frame outside $A$ does not attend to its own tokens in the global layer; it still does in the
-frame-wise layers.
+The suffix \emph{+anchor} adds frame~0 to every key set and every frame to the key set of frame~0,
+which adds one dense row and one dense column to the frame mask (about $2/S$ of budget). With the
+anchor, every frame is at most two hops from every other frame. \emph{+anchor@mid} adds the same
+hub on frame $\lfloor S/2\rfloor$, which has the same graph properties but is not the reference
+frame.
+
+\subsection{Shared key sets}\label{sec:sharedsets}
+A shared key set uses one set $A$ with $|A|=m$ for all query frames: every frame reads the keys and
+values of the frames in $A$ and nothing else. A frame outside $A$ therefore does not attend to its
+own tokens in the global blocks; it still does so in the frame-wise blocks that precede and follow
+every global block. Information flows from the frames in $A$ to all frames in one layer, and between
+two frames outside $A$ through the set over two consecutive layers. We compare two rules.
+
+\paragraph{Evenly spaced (shared:k$m$).}
+\begin{equation}
+A=\{(s+\lfloor jS/m\rfloor)\bmod S : j=0,\dots,m-1\},
+\end{equation}
+fixed for all 24 blocks. With $s=0$ the set contains frame~0. Setting $s$ to half the spacing,
+$s=\lfloor S/(2m)\rfloor$ (4 at $S=48$, 6 at $S=72$, 2 for RealEstate10K), gives a set of the same
+size and spacing that does not contain frame~0. The rule needs no descriptor and no computation at
+run time.
+
+\paragraph{DPP selection (blaze:k$m$).}
+BlazeVGGT~\cite{blazevggt2026} selects $A$ in every global block from the camera tokens entering
+that block. Let $c_i\in\mathbb{R}^C$ be the camera token of frame $i$. We centre the tokens over the
+sequence and normalise them, $\hat c_i=(c_i-\bar c)/\|c_i-\bar c\|$, compute the cosine distance
+$d_{ij}=1-\hat c_i^\top\hat c_j$, and build the kernel
+\begin{equation}
+L_{ij}=\exp(-d_{ij}/\sigma),
+\end{equation}
+with $\sigma$ the median off-diagonal distance. A determinantal point process with kernel $L$ assigns
+a subset $A$ the probability $\propto\det L_A$, which is large for sets of frames that are dissimilar
+to each other~\cite{kulesza2012dpp}. Greedy MAP inference~\cite{chen2018dpp} starts from
+$A=\{0\}$ and repeatedly adds the frame with the largest residual
+\begin{equation}
+r_j = L_{jj} - L_{jA} L_{AA}^{-1} L_{Aj},
+\end{equation}
+the variance of frame $j$ not explained by the frames already chosen, updated incrementally with a
+Cholesky factor. It stops after $m$ frames, or, in the adaptive version (\emph{blaze}), when the
+largest residual falls below $\varepsilon=0.2$. Because the camera tokens change from block to
+block, the selected set can differ between blocks; $\rho$ is then the mean of $|A|/S$ over blocks.
+The official code was not available when we ran our experiments, so this is our re-implementation
+of the paper's algorithm; where the paper does not fix a detail (the bandwidth estimator, and that
+the selection is applied in all 24 global blocks) we state our choice above.
+
+\subsection{Controls}\label{sec:controls}
+The configurations are combined into pairs that differ in one factor, and every pair is compared on
+the same sequences:
+\begin{itemize}
+\item \emph{graph} vs.\ \emph{graph}+anchor: does access to frame~0 matter for a per-query graph?
+\item \emph{graph}+anchor vs.\ \emph{graph}+anchor@mid: the two have the same hub structure and
+budget, so a difference is due to the identity of the hub frame, not to shorter paths.
+\item the same pair with the input frames shuffled: frame~0 and the middle frame are then random
+views, which removes any effect of their temporal position in the capture.
+\item uniform+anchor vs.\ shared:k6: per-query versus shared at a similar budget, both with frame~0.
+\item shared:k$m$ vs.\ blaze:k$m$: the same budget and shared structure, evenly spaced versus
+content-adaptive frames.
+\item shared:k$m$ vs.\ the shifted set, and blaze:k$m$ vs.\ blaze:k$m$ start mid: the same rule with
+and without frame~0.
+\end{itemize}
+In addition, for per-query graphs we relate the excess pose error of a frame pair to its hop
+distance in the graph (Section~\ref{sec:neighbours}), to test whether errors propagate along long
+paths.
 
 \subsection{Token merging baseline}
-FastVGGT~\cite{fastvggt2025} reduces the number of tokens rather than frames. We run the authors'
-code with merge ratios 0.9 (their default) and 0.5. Its aggregator requires bfloat16, so it is
-compared with dense VGGT in bfloat16 through the same code. The key/value fraction is not defined
-for it.
+FastVGGT~\cite{fastvggt2025} reduces the number of tokens rather than the number of frames: in the
+global blocks it merges similar patch tokens into destination tokens and restores them afterwards,
+while the tokens of the first frame are never merged. It is therefore a different way of keeping the
+reference frame intact. We run the authors' code with merge ratios 0.9 (their default) and 0.5,
+merging from the first global block. FastVGGT's aggregator runs in bfloat16, so we compare it with
+dense VGGT in bfloat16 through the same code. $\rho$ is not defined for it.
 
 \subsection{Implementation}
-The sparse layers gather the key and value blocks of $\mathcal{N}(i)$ for each query frame and call
-PyTorch's scaled dot-product attention. A test verifies that the patched model reproduces dense
-VGGT exactly when $\mathcal{N}(i)$ contains all frames, and that removing the patch restores the
-original model. Code and run scripts will be released.
+The patch replaces the forward function of the attention module in each of the 24 global blocks
+and is reversible. QKV projection, QK normalisation and RoPE are computed for all tokens exactly as
+in the dense model. For a per-query graph we then loop over query frames, gather the key and value
+blocks of $\mathcal{N}(i)$, and call PyTorch's scaled dot-product attention with the $P$ queries of
+frame $i$ against $|\mathcal{N}(i)|\,P$ keys. For a shared set one call suffices: all $SP$ queries
+attend to the $mP$ keys of $A$. The output projection follows as in the dense model. A unit test
+checks that the patched model reproduces dense VGGT when every key set contains all frames, and that
+removing the patch restores the original model. The masks, the measured $\rho$ and the selected
+frames of every run are stored with the results. Code and run scripts will be released.
 
 %% ---------------------------------------------------------------------------
 \section{Evaluation Protocol}\label{sec:protocol}
 
 \paragraph{Data.}
-CO3D~\cite{co3d2021} \emph{bottle}: 20 sequences with $S\le72$ frames (16 have 72; the others 39, 53, 57 and 63; mean 68.2), with ground-truth depth and
-cameras. Scene datasets, pose only: TUM RGB-D~\cite{tum2012} (9 sequences), 7-Scenes~\cite{shotton2013}
+CO3D~\cite{co3d2021}, with ground-truth depth and cameras: \emph{bottle}, 20 sequences with
+$S\le72$ frames (16 have 72; the others 39, 53, 57 and 63; mean 68.2); \emph{hotdog} and \emph{tv},
+the first 20 sequences in sorted order with at least 72 frames, $S=72$. Scene datasets, pose only: TUM RGB-D~\cite{tum2012} (9 sequences), 7-Scenes~\cite{shotton2013}
 (20), RealEstate10K~\cite{re10k2018} (20, $S=24$) and TartanAir~\cite{tartanair2020} (20); $S=48$
 unless stated. For CO3D we take $S$ frames evenly spaced over the sequence (all frames when the
 sequence is shorter). For TUM, 7-Scenes and TartanAir, the $S$ frames are evenly spaced over the
@@ -245,8 +398,8 @@ the GPU was shared with other jobs in some runs.
 Table~\ref{tab:collapse} shows CO3D bottle with $k=3$ ($\rho\approx 0.07$--$0.10$). Depth changes
 little: all graphs are within 0.001 AbsRel of each other ($p>0.1$) and about 0.005 worse than dense.
 Pose collapses: AUC@30 drops from 84.8 to 5--19. The covisibility graph is the worst; every other
-graph beats it on 16--19 of 19 sequences ($p<0.001$). Depth-only evaluation, as in our original
-submission, therefore hides the main failure mode of sparse global attention.
+graph beats it on 16--19 of 19 sequences ($p<0.001$). Depth-only evaluation therefore
+hides the main failure mode of sparse global attention.
 
 \begin{table}[t]
 \centering
@@ -598,6 +751,16 @@ In: Proc. NeurIPS (2026). arXiv:2606.18439
 S.~Yao, J.~Lin, C.~Han, T.~Guo, Z.~Liu, B.~Li:
 BlazeVGGT: 13$\times$ Faster VGGT at 2,000 Frames via Camera Token without Training.
 arXiv:2610.29454 (2026).
+
+\bibitem{kulesza2012dpp}
+A.~Kulesza, B.~Taskar:
+Determinantal Point Processes for Machine Learning.
+Found. Trends Mach. Learn. 5(2--3), 123--286 (2012).
+
+\bibitem{chen2018dpp}
+L.~Chen, G.~Zhang, H.~Zhou:
+Fast Greedy MAP Inference for Determinantal Point Process to Improve Recommendation Diversity.
+In: Proc. NeurIPS (2018).
 
 \bibitem{dinov2}
 M.~Oquab et al.:
