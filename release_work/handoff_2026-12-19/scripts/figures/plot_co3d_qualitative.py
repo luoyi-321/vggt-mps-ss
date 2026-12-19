@@ -79,7 +79,7 @@ def main() -> None:
     parser.add_argument("--name", default="fig_co3d_qualitative")
     parser.add_argument("--max-points", type=int, default=60_000)
     parser.add_argument("--conf-quantile", type=float, default=0.5)
-    parser.add_argument("--vmax", type=float, default=0.15)
+    parser.add_argument("--vmax", type=float, default=0.05)
     args = parser.parse_args()
     style.apply()
     rng = np.random.default_rng(0)
@@ -91,30 +91,46 @@ def main() -> None:
     S = images.shape[0]
     frames = [int(f) for f in args.frames.split(",")] if args.frames else [S // 6, S // 2 + 1]
 
-    # ---- depth error figure
+    # ---- depth error figure (cropped to the GT-depth region: CO3D depth covers the object only)
     if gt_depth.size:
         cols = 2 + len(configs)
-        fig, axes = plt.subplots(len(frames), cols, figsize=(1.05 * cols, 1.1 * len(frames)), squeeze=False)
+        fig, axes = plt.subplots(len(frames), cols, figsize=(0.95 * cols, 1.05 * len(frames) + 0.35),
+                                 squeeze=False)
+        cmap = plt.get_cmap("magma").copy()
+        cmap.set_bad("#EEEEEE")
         for r, f in enumerate(frames):
-            axes[r, 0].imshow(images[f])
             g = gt_depth[f].astype(np.float32)
-            axes[r, 1].imshow(np.where(g > 0, g, np.nan), cmap="viridis")
+            ys, xs = np.nonzero(g > 0)
+            if len(ys):
+                pad = int(0.25 * max(np.ptp(ys), np.ptp(xs))) + 4
+                y0, y1 = max(ys.min() - pad, 0), min(ys.max() + pad, g.shape[0])
+                x0, x1 = max(xs.min() - pad, 0), min(xs.max() + pad, g.shape[1])
+            else:
+                y0, y1, x0, x1 = 0, g.shape[0], 0, g.shape[1]
+            crop = (slice(y0, y1), slice(x0, x1))
+            img = images[f]
+            sy, sx = img.shape[0] / g.shape[0], img.shape[1] / g.shape[1]
+            axes[r, 0].imshow(img[int(y0 * sy):int(y1 * sy), int(x0 * sx):int(x1 * sx)])
+            axes[r, 1].imshow(np.where(g > 0, g, np.nan)[crop], cmap="viridis")
             for c, cfg in enumerate(configs):
                 err = abs_rel_map(data[cfg]["depth"][f].astype(np.float32), g)
-                im = axes[r, 2 + c].imshow(err, cmap="magma", vmin=0, vmax=args.vmax)
-                axes[r, 2 + c].text(0.03, 0.04, f"{np.nanmean(err):.3f}", transform=axes[r, 2 + c].transAxes,
-                                    fontsize=5.5, color="white")
+                im = axes[r, 2 + c].imshow(err[crop], cmap=cmap, vmin=0, vmax=args.vmax)
+                axes[r, 2 + c].set_xlabel(f"{np.nanmean(err):.3f}", fontsize=6, labelpad=1.5)
                 if r == 0:
-                    axes[r, 2 + c].set_title(LABELS.get(cfg, cfg), fontsize=6.5)
+                    axes[r, 2 + c].set_title(LABELS.get(cfg, cfg).replace(" + ", "\n+ ").replace(", ", ",\n"),
+                                             fontsize=6.3)
             axes[r, 0].set_ylabel(f"frame {f}", fontsize=6.5)
-        axes[0, 0].set_title("input", fontsize=6.5)
-        axes[0, 1].set_title("GT depth", fontsize=6.5)
+        axes[0, 0].set_title("input", fontsize=6.3)
+        axes[0, 1].set_title("GT depth", fontsize=6.3)
         for ax in axes.ravel():
             ax.set_xticks([])
             ax.set_yticks([])
+            for sp in ax.spines.values():
+                sp.set_visible(False)
         cb = fig.colorbar(im, ax=axes, fraction=0.015, pad=0.01)
         cb.set_label("AbsRel (median-scaled)", fontsize=6)
         cb.ax.tick_params(labelsize=5.5)
+        fig.text(0.02, 0.02, "number under each map: mean AbsRel of that frame", fontsize=5.5)
         style.save(fig, args.out, f"{args.name}_depth")
         plt.close(fig)
 

@@ -94,19 +94,31 @@ def main() -> None:
     axes[0].set_xscale("log")
     axes[0].set_yscale("log")
     axes[0].set_ylabel("forward time (s)")
+    ymin, ymax = axes[0].get_ylim()
+    ticks = [t for t in (1, 2, 5, 10, 20, 50, 100, 200, 500, 1000, 2000) if ymin <= t <= ymax]
+    axes[0].set_yticks(ticks)
+    axes[0].set_yticklabels([str(t) for t in ticks])
+    axes[0].yaxis.set_minor_locator(plt.NullLocator())
     axes[1].set_xscale("log")
     axes[1].set_ylabel("speedup over dense")
     axes[1].axhline(1, color="#999", lw=0.6)
     if has_auc:
         axes[2].set_xscale("log")
         axes[2].set_ylabel("pose AUC@30")
+    all_S = sorted({S for c in time_ for S in time_[c]})
+    nseq = {S: len({(fn, k) for c in time_ for fn, k, _ in time_[c][S]}) for S in all_S}
     for ax, t in zip(axes, "abc"):
+        ax.set_xticks(all_S)
+        ax.set_xticklabels([str(S) for S in all_S])
+        ax.xaxis.set_minor_locator(plt.NullLocator())
         ax.set_xlabel("frames $S$")
         ax.grid(color="#EEE", lw=0.6)
         ax.set_title(f"({t})", fontsize=8, loc="left")
     fig.legend(*axes[0].get_legend_handles_labels(), loc="upper center", ncol=4, frameon=False,
                bbox_to_anchor=(0.5, 1.16))
-    fig.text(0.99, -0.04, f"precision: {', '.join(sorted(dtypes))}", ha="right", fontsize=6)
+    counts = ", ".join(f"S={S}: {nseq[S]}" for S in all_S)
+    fig.text(0.99, -0.10, f"precision: {', '.join(sorted(dtypes))}; mean over sequences ({counts})",
+             ha="right", fontsize=6)
     fig.subplots_adjust(wspace=0.35)
     style.save(fig, args.out, args.name)
     if missing:

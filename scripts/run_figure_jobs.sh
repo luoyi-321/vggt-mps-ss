@@ -33,7 +33,7 @@ SHIFT48=${SHIFT48:-shared:k6+anchor@4}
 # raw datasets for the long clips
 TUM_RAW=${TUM_RAW:-$DATA/tum}
 SEVEN_RAW=${SEVEN_RAW:-$DATA/7scenes}
-TARTAN_RAW=${TARTAN_RAW:-$DATA/tartanair}
+TARTAN_RAW=${TARTAN_RAW:-$DATA/tartanair_raw}   # extracted *_Easy_image_left.zip
 
 MODE=${1:-check}
 
@@ -102,11 +102,11 @@ long)
     python scripts/prepare_long_clips.py --dataset 7scenes --root "$SEVEN_RAW" --num-frames 500 --out "$DATA/7scenes_long500" || true
     python scripts/prepare_long_clips.py --dataset tartanair --root "$TARTAN_RAW" --num-frames 500 --out "$DATA/tartanair_long500" || true
     python -u scripts/run_long_sequences.py --dataset-dir "$DATA/tum_long500" --name tum --self-test \
-        --frames 200,500 --max-sequences 5 --pose-convention "$POSE_LONG" --output results/long/tum.json
+        --frames 200,500 --max-sequences 9 --pose-convention "$POSE_LONG" --output results/long/tum.json
     python -u scripts/run_long_sequences.py --dataset-dir "$DATA/7scenes_long500" --name 7scenes \
-        --frames 200,500 --max-sequences 5 --pose-convention "$POSE_LONG" --output results/long/7scenes.json || echo "skip 7scenes: no long clips"
+        --frames 200,500 --max-sequences 7 --pose-convention "$POSE_LONG" --output results/long/7scenes.json || echo "skip 7scenes: no long clips"
     python -u scripts/run_long_sequences.py --dataset-dir "$DATA/tartanair_long500" --name tartanair \
-        --frames 200,500 --max-sequences 5 --pose-convention "$POSE_LONG" --output results/long/tartanair.json || echo "skip tartanair: no long clips"
+        --frames 200,500 --max-sequences 10 --pose-convention "$POSE_LONG" --output results/long/tartanair.json || echo "skip tartanair: no long clips"
     # paired tests per frame count: split each JSON into one file per S first
     for f in tum 7scenes tartanair; do
         python - "$f" <<'PY'

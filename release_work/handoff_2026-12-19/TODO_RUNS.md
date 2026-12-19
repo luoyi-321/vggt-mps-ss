@@ -1,5 +1,24 @@
 # GPU runs for the new figures and the long-sequence experiment
 
+## Status (20 Dec 2026)
+
+- [x] Qualitative figures (trajectories, CO3D depth and points): done, in `figures/`.
+- [x] Paired per-sequence plots: done; TartanAir shared:k6 vs DPP = 15/20, p = 0.038, as in Table 8.
+- [x] Long run, first pass (S = 200, 500): done, but with too few sequences (TUM 5, TartanAir 3,
+      7-Scenes 1) and a key collision in TartanAir. Fixed in `run_long_sequences.py`.
+- [ ] **Long run, second pass** (about 4–5 h). The fixed runner renames the old TartanAir and
+      7-Scenes entries to `<env>/<trajectory>@S<S>` and resumes, so nothing finished is redone:
+  1. Copy the updated `scripts/run_long_sequences.py`, `scripts/run_figure_jobs.sh`,
+     `scripts/figures/plot_scaling.py` and `scripts/figures/plot_co3d_qualitative.py` to the server.
+  2. Extract more 7-Scenes sequences (only `chess/seq-01` is extracted now):
+     `find ~/public/suvan_data/7scenes -name "*.zip"`, then unzip each `seq-XX.zip` in its folder.
+  3. `bash scripts/run_figure_jobs.sh long 2>&1 | tee long2.log` (the clip step adds the new
+     sequences; existing clips are kept)
+     (now 9 TUM, 10 TartanAir, 7 7-Scenes sequences; n ≥ 6 is needed for p < 0.05).
+- [ ] Speed vs. S in float32: `bash scripts/run_figure_jobs.sh scaling` (about 3 h), not run yet.
+
+The original plan follows.
+
 Owner: Sulixay. The runs go on the A6000 server, started from the repo root. The scripts are
 written but have **not been run yet**. They were only syntax-checked, and the plotting scripts
 were tested on synthetic data. Expect small fixes on the first real run.

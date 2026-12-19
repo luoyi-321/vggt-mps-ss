@@ -15,19 +15,20 @@ Two changes against the paper's float32 tables make 500 frames fit on one 48 GB 
 Report these runs as a separate table, and do not mix them with the float32 numbers.
 
 The output JSON has the ``sequences -> configurations`` layout. Every (sequence, S) pair is one
-entry named ``<seq>@S<S>``, so ``scripts/paired_stats.py`` and
+entry named ``<seq>@S<S>``, where ``<seq>`` is the clip path under ``--dataset-dir`` (e.g.
+``office2/Easy__P003``), so ``scripts/paired_stats.py`` and
 ``scripts/figures/plot_paired_deltas.py`` work on it unchanged. Finished entries are skipped
 when the same --output is reused.
 
 Examples::
 
     # long-sequence accuracy (clips from prepare_long_clips.py)
-    python -u scripts/run_long_sequences.py --dataset-dir ~/public/suvan_data/tum_long1000 \\
+    python -u scripts/run_long_sequences.py --dataset-dir ~/public/suvan_data/tum_long500 \\
         --name tum --frames 200,500 --max-sequences 5 --pose-convention c2w \\
         --output results/long/tum.json
 
     # timing-only scaling curve in float32, comparable to the paper tables
-    python -u scripts/run_long_sequences.py --dataset-dir ~/public/suvan_data/tum_long1000 \\
+    python -u scripts/run_long_sequences.py --dataset-dir ~/public/suvan_data/tum_long500 \\
         --name tum --frames 8,16,24,32,48,72,96,128 --max-sequences 2 --dtype fp32 \\
         --configs dense,uniform+anchor,shared:k6,blaze:k6 --output results/long/scaling_fp32.json
 """
@@ -212,10 +213,19 @@ def main() -> None:
         args.output.write_text(json.dumps({**meta, "sequences": done}, indent=2))
 
     warmed = False
+    root = args.dataset_dir.expanduser()
     for seq in sequences:
         all_names = [p.name for p in find_images(seq / "images", 100_000)]
+        rel = seq.relative_to(root).as_posix()  # env/trajectory: basenames repeat across environments
         for S in frame_counts:
-            key = f"{seq.name}@S{S}"
+            key = f"{rel}@S{S}"
+            legacy = f"{seq.name}@S{S}"
+            if key not in done and legacy != key and legacy in done:
+                # older runs keyed by basename only; the first sequence (in find order) with that
+                # basename is the one that produced the entry, so it claims it
+                done[key] = done.pop(legacy)
+                print(f"{legacy} -> {key} (renamed)")
+                save()
             if key in done:
                 print(f"{key}: done, skipping")
                 continue
