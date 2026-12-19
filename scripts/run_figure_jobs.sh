@@ -71,6 +71,7 @@ paired)
         --dataset "CO3D bottle=$RES/shared20_bottle.json" \
         --pairs "shared:k6/uniform+anchor,shared:k6/blaze:k6,shared:k6/$SHIFT48" \
         --alias "RealEstate10K:$SHIFT48=shared:k6+anchor@2" \
+        --alias "CO3D bottle:$SHIFT48=shared:k6+anchor@6" \
         --metric auc30 --out "$OUT_FIG" --name fig_paired_shared
     python scripts/figures/plot_paired_deltas.py \
         --dataset "TartanAir=$G/tartanair.json" --dataset "TUM=$G/tum.json" \

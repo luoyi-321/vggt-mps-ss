@@ -117,7 +117,9 @@ def main() -> None:
             continue
         n = min(args.num_frames, len(frames))
         idx = np.unique(np.linspace(0, len(frames) - 1, n).round().astype(int))
-        name = "__".join(seq.relative_to(root).parts)
+        parts = seq.relative_to(root).parts
+        # <out>/<environment>/<rest>: run_pose_scenes.find_sequences interleaves environments
+        name = parts[0] if len(parts) == 1 else f"{parts[0]}/{'__'.join(parts[1:])}"
         dst = args.out.expanduser() / name
         (dst / "images").mkdir(parents=True, exist_ok=True)
         entries = []
