@@ -4,6 +4,7 @@
 #
 #   bash scripts/run_figure_jobs.sh check        # show what will run, run nothing
 #   bash scripts/run_figure_jobs.sh qualitative  # Fig. trajectories + CO3D depth/points (~1 h)
+#   bash scripts/run_figure_jobs.sh configs      # list config names in the result JSONs
 #   bash scripts/run_figure_jobs.sh paired       # per-sequence paired plots (no GPU)
 #   bash scripts/run_figure_jobs.sh scaling      # fp32 speed vs S curve (~3 h)
 #   bash scripts/run_figure_jobs.sh long         # 200/500-frame accuracy (~1 day); 1000 does not fit in 48 GB
@@ -18,16 +19,21 @@ RES=${RES:-results/cosa_v2}               # where the S=48 / CO3D JSONs of the p
 OUT_FIG=${OUT_FIG:-release_work/handoff_2026-12-19/figures}
 
 TARTAN_SEQ=${TARTAN_SEQ:-$DATA/tartanair_seqs/CHANGE_ME}   # one 48-frame clip with a visible failure
-TUM_SEQ=${TUM_SEQ:-$DATA/tum_seqs/CHANGE_ME}
+TUM_SEQ=${TUM_SEQ:-$DATA/tum_seqs/tum/CHANGE_ME}
 CO3D_SEQ=${CO3D_SEQ:-co3d-main/hotdog/CHANGE_ME}          # hotdog is not rotationally symmetric
-POSE_TARTAN=${POSE_TARTAN:-c2w_ned}
-POSE_TUM=${POSE_TUM:-c2w}
-POSE_7S=${POSE_7S:-c2w}
+# conventions of the existing S=48 clips (from results/cosa_v2/scenes/*.json)
+POSE_TARTAN=${POSE_TARTAN:-w2c_ned}
+POSE_TUM=${POSE_TUM:-w2c}
+POSE_7S=${POSE_7S:-w2c}
+# the long clips from prepare_long_clips.py store raw camera-to-world poses: let dense VGGT pick
+POSE_LONG=${POSE_LONG:-auto}
+# name of the shifted six-frame set in the S=48 shared JSONs (check with the "configs" command)
+SHIFT48=${SHIFT48:-shared:k6+anchor@4}
 
 # raw datasets for the long clips
-TUM_RAW=${TUM_RAW:-$DATA/tum_raw}
-SEVEN_RAW=${SEVEN_RAW:-$DATA/7scenes_raw}
-TARTAN_RAW=${TARTAN_RAW:-$DATA/tartanair_raw}
+TUM_RAW=${TUM_RAW:-$DATA/tum}
+SEVEN_RAW=${SEVEN_RAW:-$DATA/7scenes}
+TARTAN_RAW=${TARTAN_RAW:-$DATA/tartanair}
 
 MODE=${1:-check}
 
@@ -55,22 +61,30 @@ qualitative)
     ;;
 
 paired)
-    # File names are guesses. Point each label at the JSONs that the paper's tables came from.
+    # S=48 shared/DPP/per-query runs were separate runs on the same sequences: merge them.
+    S="$RES/baselines"; G="$RES/scenes"
     python scripts/figures/plot_paired_deltas.py \
-        --dataset "TartanAir=$RES/scenes/tartanair_shared.json" \
-        --dataset "TUM=$RES/scenes/tum_shared.json" \
-        --dataset "7-Scenes=$RES/scenes/7scenes_shared.json" \
-        --dataset "RealEstate10K=$RES/scenes/re10k_shared.json" \
-        --dataset "CO3D bottle=$RES/bottle_shared.json" \
-        --pairs "shared:k6/uniform+anchor,shared:k6/blaze:k6,shared:k6/shared:k6+anchor@4" \
-        --alias "RealEstate10K:shared:k6+anchor@4=shared:k6+anchor@2" \
-        --alias "CO3D bottle:shared:k6+anchor@4=shared:k6+anchor@6" \
+        --dataset "TartanAir=$S/tartanair_shared.json+$S/tartanair_blaze.json+$G/tartanair.json" \
+        --dataset "TUM=$S/tum_shared.json+$S/tum_blaze.json+$G/tum.json" \
+        --dataset "7-Scenes=$S/sevenscenes_shared.json+$S/sevenscenes_blaze.json+$G/sevenscenes.json" \
+        --dataset "RealEstate10K=$S/re10k_shared.json+$S/re10k_blaze.json+$G/re10k.json" \
+        --dataset "CO3D bottle=$RES/shared20_bottle.json" \
+        --pairs "shared:k6/uniform+anchor,shared:k6/blaze:k6,shared:k6/$SHIFT48" \
+        --alias "RealEstate10K:$SHIFT48=shared:k6+anchor@2" \
         --metric auc30 --out "$OUT_FIG" --name fig_paired_shared
     python scripts/figures/plot_paired_deltas.py \
-        --dataset "TartanAir=$RES/scenes/tartanair.json" --dataset "TUM=$RES/scenes/tum.json" \
-        --dataset "7-Scenes=$RES/scenes/7scenes.json" --dataset "RealEstate10K=$RES/scenes/re10k.json" \
+        --dataset "TartanAir=$G/tartanair.json" --dataset "TUM=$G/tum.json" \
+        --dataset "7-Scenes=$G/sevenscenes.json" --dataset "RealEstate10K=$G/re10k.json" \
+        --dataset "CO3D bottle=$RES/anchor20_bottle.json+$RES/anchormid20_bottle.json+$RES/graphs20_bottle.json" \
         --pairs "uniform+anchor/uniform,uniform+anchor/uniform+anchor@mid" \
         --metric auc30 --out "$OUT_FIG" --name fig_paired_anchor
+    ;;
+
+configs)
+    # config names inside each result JSON (to check SHIFT48 and the aliases)
+    for f in $RES/baselines/*_shared.json $RES/shared20_bottle.json $RES/scenes/*.json; do
+        python -c "import json,sys;d=json.load(open(sys.argv[1]));s=next(iter(d['sequences'].values()));print(sys.argv[1], sorted(s['configurations']))" "$f"
+    done
     ;;
 
 scaling)
@@ -84,14 +98,14 @@ scaling)
 
 long)
     python scripts/prepare_long_clips.py --dataset tum --root "$TUM_RAW" --num-frames 500 --out "$DATA/tum_long500"
-    python scripts/prepare_long_clips.py --dataset 7scenes --root "$SEVEN_RAW" --num-frames 500 --out "$DATA/7scenes_long500"
-    python scripts/prepare_long_clips.py --dataset tartanair --root "$TARTAN_RAW" --num-frames 500 --out "$DATA/tartanair_long500"
+    python scripts/prepare_long_clips.py --dataset 7scenes --root "$SEVEN_RAW" --num-frames 500 --out "$DATA/7scenes_long500" || true
+    python scripts/prepare_long_clips.py --dataset tartanair --root "$TARTAN_RAW" --num-frames 500 --out "$DATA/tartanair_long500" || true
     python -u scripts/run_long_sequences.py --dataset-dir "$DATA/tum_long500" --name tum --self-test \
-        --frames 200,500 --max-sequences 5 --pose-convention "$POSE_TUM" --output results/long/tum.json
+        --frames 200,500 --max-sequences 5 --pose-convention "$POSE_LONG" --output results/long/tum.json
     python -u scripts/run_long_sequences.py --dataset-dir "$DATA/7scenes_long500" --name 7scenes \
-        --frames 200,500 --max-sequences 5 --pose-convention "$POSE_7S" --output results/long/7scenes.json
+        --frames 200,500 --max-sequences 5 --pose-convention "$POSE_LONG" --output results/long/7scenes.json || echo "skip 7scenes: no long clips"
     python -u scripts/run_long_sequences.py --dataset-dir "$DATA/tartanair_long500" --name tartanair \
-        --frames 200,500 --max-sequences 5 --pose-convention "$POSE_TARTAN" --output results/long/tartanair.json
+        --frames 200,500 --max-sequences 5 --pose-convention "$POSE_LONG" --output results/long/tartanair.json || echo "skip tartanair: no long clips"
     # paired tests per frame count: split each JSON into one file per S first
     for f in tum 7scenes tartanair; do
         python - "$f" <<'PY'
