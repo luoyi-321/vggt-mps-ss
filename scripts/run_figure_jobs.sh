@@ -4,6 +4,7 @@
 #
 #   bash scripts/run_figure_jobs.sh check        # show what will run, run nothing
 #   bash scripts/run_figure_jobs.sh qualitative  # Fig. trajectories + CO3D depth/points (~1 h)
+#   bash scripts/run_figure_jobs.sh gallery      # same figures for several sequences/categories (~10 min each)
 #   bash scripts/run_figure_jobs.sh configs      # list config names in the result JSONs
 #   bash scripts/run_figure_jobs.sh paired       # per-sequence paired plots (no GPU)
 #   bash scripts/run_figure_jobs.sh scaling      # fp32 speed vs S curve (~3 h)
@@ -34,6 +35,13 @@ SHIFT48=${SHIFT48:-shared:k6+anchor@4}
 TUM_RAW=${TUM_RAW:-$DATA/tum}
 SEVEN_RAW=${SEVEN_RAW:-$DATA/7scenes}
 TARTAN_RAW=${TARTAN_RAW:-$DATA/tartanair_raw}   # extracted *_Easy_image_left.zip
+
+# gallery: CO3D categories and sequences per category / scene dataset (see the gallery block)
+CO3D_ROOT=${CO3D_ROOT:-co3d-main}
+GALLERY_CATS=${GALLERY_CATS:-"hotdog tv bottle"}
+GALLERY_N=${GALLERY_N:-3}
+GALLERY_SCENES=${GALLERY_SCENES:-"tum tartanair sevenscenes"}
+GALLERY_PICK=${GALLERY_PICK:-spread}       # spread = best/median/worst; best = largest frame-0 effect
 
 MODE=${1:-check}
 
@@ -79,6 +87,54 @@ paired)
         --dataset "CO3D bottle=$RES/anchor20_bottle.json+$RES/anchormid20_bottle.json+$RES/graphs20_bottle.json" \
         --pairs "uniform+anchor/uniform,uniform+anchor/uniform+anchor@mid" \
         --metric auc30 --out "$OUT_FIG" --name fig_paired_anchor
+    ;;
+
+gallery)
+    # Several sequences per CO3D category and per scene dataset, picked from the paper's result
+    # JSONs (pick_sequences.py; no GPU). Finished dumps are skipped, so the mode can be rerun.
+    G=results/qualitative/gallery
+    GFIG=$OUT_FIG/gallery
+    QCFG=dense,uniform,uniform+anchor,shared:k6,shared:k6+anchor@half
+    mkdir -p "$G" "$GFIG"
+    dump() {  # dump <out-name> <dump_qualitative args...>
+        local out=$G/$1; shift
+        if [ -f "$out/meta.json" ]; then echo "done: $out"; return; fi
+        python -u scripts/dump_qualitative.py "$@" --configs "$QCFG" --out "$out" || echo "FAILED: $out"
+    }
+    for cat in $GALLERY_CATS; do
+        [ -d "$CO3D_ROOT/$cat" ] || { echo "skip $cat: no $CO3D_ROOT/$cat"; continue; }
+        for seq in $(python scripts/figures/pick_sequences.py --root "$CO3D_ROOT/$cat" --n "$GALLERY_N" \
+                     --mode "$GALLERY_PICK" --json "$RES/*$cat*.json,$RES/*/*$cat*.json"); do
+            name=co3d_${cat}_$(basename "$seq")
+            dump "$name" --co3d-sequence "$seq" --num-views 72
+            [ -f "$G/$name/meta.json" ] || continue
+            python scripts/figures/plot_trajectories.py "$G/$name" --out "$GFIG" --name "traj_$name" \
+                --configs "$QCFG" --title "CO3D $cat $(basename "$seq")" || echo "plot failed: $name"
+            python scripts/figures/plot_co3d_qualitative.py "$G/$name" --out "$GFIG" --name "$name" --configs "$QCFG" || echo "plot failed: $name"
+        done
+    done
+    for ds in $GALLERY_SCENES; do
+        case $ds in
+            tum)         root=$DATA/tum_seqs/tum;                pose=$POSE_TUM ;;
+            tartanair)   root=$DATA/tartanair_seqs;              pose=$POSE_TARTAN ;;
+            sevenscenes) root=$DATA/7scenes_seqs/sevenscenes;    pose=$POSE_7S ;;
+            *) echo "unknown scene dataset $ds"; continue ;;
+        esac
+        [ -d "$root" ] || { echo "skip $ds: no $root"; continue; }
+        for seq in $(python scripts/figures/pick_sequences.py --root "$root" --n "$GALLERY_N" --min-frames 24 \
+                     --mode "$GALLERY_PICK" --json "$RES/baselines/${ds}_shared.json,$RES/scenes/${ds}.json"); do
+            name=${ds}_$(echo "${seq#$root/}" | tr '/' '_')
+            dump "$name" --scene-dir "$seq" --pose-convention "$pose"
+            [ -f "$G/$name/meta.json" ] || continue
+            python scripts/figures/plot_trajectories.py "$G/$name" --out "$GFIG" --name "traj_$name" --configs "$QCFG" \
+                || echo "plot failed: $name"
+        done
+    done
+    # one overview grid per group (rows = sequences)
+    python scripts/figures/plot_qualitative_gallery.py "$G"/co3d_* --configs "$QCFG" --out "$OUT_FIG" --name fig_gallery_co3d || true
+    python scripts/figures/plot_qualitative_gallery.py "$G"/tum_* "$G"/tartanair_* "$G"/sevenscenes_* \
+        --configs "$QCFG" --out "$OUT_FIG" --name fig_gallery_scenes || true
+    ls "$GFIG" | head -80
     ;;
 
 configs)
