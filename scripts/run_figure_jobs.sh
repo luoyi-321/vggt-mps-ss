@@ -96,10 +96,11 @@ gallery)
     GFIG=$OUT_FIG/gallery
     QCFG=dense,uniform,uniform+anchor,shared:k6,shared:k6+anchor@half
     mkdir -p "$G" "$GFIG"
+    CO3D_ROWS=(); SCENE_ROWS=()  # the grids show this run's picks only, not older dumps in $G
     dump() {  # dump <out-name> <dump_qualitative args...>
         local out=$G/$1; shift
         if [ -f "$out/meta.json" ]; then echo "done: $out"; return; fi
-        python -u scripts/dump_qualitative.py "$@" --configs "$QCFG" --out "$out" || echo "FAILED: $out"
+        python -u scripts/dump_qualitative.py "$@" --configs "$QCFG" --light --out "$out" || echo "FAILED: $out"
     }
     for cat in $GALLERY_CATS; do
         [ -d "$CO3D_ROOT/$cat" ] || { echo "skip $cat: no $CO3D_ROOT/$cat"; continue; }
@@ -108,6 +109,7 @@ gallery)
             name=co3d_${cat}_$(basename "$seq")
             dump "$name" --co3d-sequence "$seq" --num-views 72
             [ -f "$G/$name/meta.json" ] || continue
+            CO3D_ROWS+=("$G/$name")
             python scripts/figures/plot_trajectories.py "$G/$name" --out "$GFIG" --name "traj_$name" \
                 --configs "$QCFG" --title "CO3D $cat $(basename "$seq")" || echo "plot failed: $name"
             python scripts/figures/plot_co3d_qualitative.py "$G/$name" --out "$GFIG" --name "$name" --configs "$QCFG" || echo "plot failed: $name"
@@ -121,19 +123,21 @@ gallery)
             *) echo "unknown scene dataset $ds"; continue ;;
         esac
         [ -d "$root" ] || { echo "skip $ds: no $root"; continue; }
-        for seq in $(python scripts/figures/pick_sequences.py --root "$root" --n "$GALLERY_N" --min-frames 24 \
+        for seq in $(python scripts/figures/pick_sequences.py --root "$root" --n "$GALLERY_N" --min-frames 24 --min-dense 0 \
                      --mode "$GALLERY_PICK" --json "$RES/baselines/${ds}_shared.json,$RES/scenes/${ds}.json"); do
             name=${ds}_$(echo "${seq#$root/}" | tr '/' '_')
             dump "$name" --scene-dir "$seq" --pose-convention "$pose"
             [ -f "$G/$name/meta.json" ] || continue
+            SCENE_ROWS+=("$G/$name")
             python scripts/figures/plot_trajectories.py "$G/$name" --out "$GFIG" --name "traj_$name" --configs "$QCFG" \
                 || echo "plot failed: $name"
         done
     done
     # one overview grid per group (rows = sequences)
-    python scripts/figures/plot_qualitative_gallery.py "$G"/co3d_* --configs "$QCFG" --out "$OUT_FIG" --name fig_gallery_co3d || true
-    python scripts/figures/plot_qualitative_gallery.py "$G"/tum_* "$G"/tartanair_* "$G"/sevenscenes_* \
-        --configs "$QCFG" --out "$OUT_FIG" --name fig_gallery_scenes || true
+    [ ${#CO3D_ROWS[@]} -gt 0 ] && { python scripts/figures/plot_qualitative_gallery.py "${CO3D_ROWS[@]}" \
+        --configs "$QCFG" --out "$OUT_FIG" --name fig_gallery_co3d || true; }
+    [ ${#SCENE_ROWS[@]} -gt 0 ] && { python scripts/figures/plot_qualitative_gallery.py "${SCENE_ROWS[@]}" \
+        --configs "$QCFG" --out "$OUT_FIG" --name fig_gallery_scenes || true; }
     ls "$GFIG" | head -80
     ;;
 

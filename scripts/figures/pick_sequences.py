@@ -11,6 +11,9 @@ GPU. Two modes:
 * ``best``: the largest shared:k6 minus shifted-set gap among sequences where shared:k6 is close to
   dense. Use it for the main-text example only.
 
+Sequences where dense VGGT itself fails (AUC@30 below ``--min-dense``) or that have fewer than
+``--min-frames`` images are left out: they say nothing about the key sets.
+
 If no JSON covers the category (e.g. a CO3D category that was never evaluated), the script falls
 back to evenly spaced folders under ``--root`` that have at least ``--min-frames`` images.
 
@@ -64,7 +67,8 @@ def n_images(seq: Path) -> int:
     return sum(1 for p in d.iterdir() if p.suffix.lower() in IMG_EXT)
 
 
-def from_json(files: List[str], root: Path, n: int, mode: str, m: int, max_gap: float) -> List[Path]:
+def from_json(files: List[str], root: Path, n: int, mode: str, m: int, max_gap: float,
+              min_dense: float = 0.0, min_frames: int = 0) -> List[Path]:
     rows: Dict[str, dict] = {}
     for f in files:
         data = json.loads(Path(f).read_text())
@@ -79,6 +83,15 @@ def from_json(files: List[str], root: Path, n: int, mode: str, m: int, max_gap: 
                 v = auc(entry, cfg) if cfg else None
                 if v is not None:
                     row[name] = v
+    low = [k for k, r in rows.items() if r.get("dense", 1.0) < min_dense]
+    if low:
+        print(f"# left out, dense AUC@30 < {min_dense}: {len(low)} of {len(rows)}", file=sys.stderr)
+    rows = {k: r for k, r in rows.items() if k not in low}
+    if min_frames:  # drop sequences whose folder is missing or too short before choosing
+        short = [k for k in rows if (lambda p: p is None or n_images(p) < min_frames)(resolve(root, k))]
+        if short:
+            print(f"# left out, missing or < {min_frames} images: {len(short)}", file=sys.stderr)
+        rows = {k: r for k, r in rows.items() if k not in short}
     if not rows:
         return []
     keys = sorted(rows, key=lambda k: rows[k]["shared"], reverse=True)
@@ -124,14 +137,17 @@ def main() -> None:
     parser.add_argument("--mode", choices=("spread", "best"), default="spread")
     parser.add_argument("--m", type=int, default=6, help="shared-set size whose AUC ranks the sequences")
     parser.add_argument("--max-gap", type=float, default=0.05, help="best mode: dense - shared at most this")
-    parser.add_argument("--min-frames", type=int, default=72, help="folder fallback: minimum images")
+    parser.add_argument("--min-frames", type=int, default=72, help="minimum images in a sequence folder")
+    parser.add_argument("--min-dense", type=float, default=0.5,
+                        help="leave out sequences where dense VGGT has AUC@30 below this (0 = keep all)")
     args = parser.parse_args()
 
     root = args.root.expanduser()
     if not root.is_dir():
         raise SystemExit(f"no folder {root}")
     files = sorted({f for pat in args.json.split(",") if pat for f in glob.glob(str(Path(pat).expanduser()))})
-    picked = from_json(files, root, args.n, args.mode, args.m, args.max_gap) if files else []
+    picked = from_json(files, root, args.n, args.mode, args.m, args.max_gap,
+                                args.min_dense, args.min_frames) if files else []
     if not picked:
         print(f"# no usable JSON for {root}; taking evenly spaced folders", file=sys.stderr)
         picked = from_folders(root, args.n, args.min_frames)

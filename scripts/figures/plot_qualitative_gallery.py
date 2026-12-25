@@ -64,18 +64,23 @@ def main() -> None:
     pose_metrics = load_pose_metrics()
 
     configs = [c.strip() for c in args.configs.split(",") if c.strip()]
-    dumps = [d for d in args.dumps if (d / "inputs.npz").exists()]
+    # only finished dumps: dump_qualitative writes meta.json after the last configuration
+    dumps = [d for d in args.dumps if (d / "inputs.npz").exists() and (d / "meta.json").exists()]
     skipped = [d for d in args.dumps if d not in dumps]
     if skipped:
-        print("no inputs.npz, skipped:", *skipped, sep="\n  ")
+        print("unfinished (no meta.json), skipped:", *skipped, sep="\n  ")
     if not dumps:
         raise SystemExit("no dump folders")
 
     summary = {}
     for part, start in enumerate(range(0, len(dumps), args.max_rows)):
         rows = dumps[start:start + args.max_rows]
-        fig, axes = plt.subplots(len(rows), len(configs), figsize=(1.45 * len(configs) + 0.9, 1.45 * len(rows)),
-                                 squeeze=False)
+        # square panels: the height follows the panel width, so no empty band at the top
+        W, left, right, wsp, hsp = 1.45 * len(configs) + 0.9, 0.16, 0.99, 0.06, 0.08
+        panel = W * (right - left) / (len(configs) + wsp * (len(configs) - 1))
+        top_in, bottom_in = 0.35, 0.45
+        H = panel * (len(rows) + hsp * (len(rows) - 1)) + top_in + bottom_in
+        fig, axes = plt.subplots(len(rows), len(configs), figsize=(W, H), squeeze=False)
         for r, dump in enumerate(rows):
             inputs = np.load(dump / "inputs.npz")
             gt = inputs["gt_extrinsic"].astype(np.float64)
@@ -126,9 +131,10 @@ def main() -> None:
             plt.Line2D([], [], ls="", marker="*", color=style.REF, markersize=6, label="frame 0"),
             plt.Line2D([], [], ls="", marker="o", mfc="none", mec=style.SHARED, label="shared key frames"),
         ]
-        fig.legend(handles=handles, loc="lower center", ncol=4, frameon=False, bbox_to_anchor=(0.55, -0.02 - 0.1 / len(rows)))
-        fig.text(0.99, 1.0, "number in panel: pose AUC@30", ha="right", va="bottom", fontsize=6, color="#555")
-        fig.subplots_adjust(wspace=0.06, hspace=0.08, left=0.16)
+        fig.legend(handles=handles, loc="lower center", ncol=4, frameon=False, bbox_to_anchor=(0.57, 0.0))
+        fig.text(right, 1.0 - 0.05 / H, "number in panel: pose AUC@30", ha="right", va="top", fontsize=6, color="#555")
+        fig.subplots_adjust(wspace=wsp, hspace=hsp, left=left, right=right,
+                            top=1 - top_in / H, bottom=bottom_in / H)
         name = args.name if len(dumps) <= args.max_rows else f"{args.name}_{part + 1}"
         style.save(fig, args.out, name)
         plt.close(fig)

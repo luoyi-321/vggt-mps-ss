@@ -62,6 +62,9 @@ def main() -> None:
     parser.add_argument("--k", type=int, default=3)
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--image-scale", type=float, default=0.5, help="downscale of the stored RGB images")
+    parser.add_argument("--light", action="store_true",
+                        help="keep only the aggregator layers the camera/depth heads read (still float32; "
+                             "same cameras and depth, ~20 GB less at 72 frames; see run_long_sequences.py)")
     args = parser.parse_args()
 
     import torch
@@ -116,6 +119,9 @@ def main() -> None:
     )
 
     model = load_model(device, mode="dense")
+    if args.light:
+        from run_long_sequences import install_light_aggregator
+        install_light_aggregator(model)  # before any sparse controller, which restores it on removal
     meta = {"frames": S, "source": str(args.co3d_sequence or args.scene_dir), "configs": {}}
     for raw in [c.strip() for c in args.configs.split(",") if c.strip()]:
         spec = resolve_spec(raw, S)
